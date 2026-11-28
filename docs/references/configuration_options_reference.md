@@ -56,6 +56,10 @@ Defaults, where specified, appear in brackets. The enumerated names shown for AP
 
 ## Sample Configurations
 
+For an annotated listing of native HELICS settings in a single file, see the [all-options JSON example in the HELICS 3.7.1 reference](https://github.com/GMLC-TDC/HELICS/blob/v3.7.1/docs/references/configuration_options_reference.md#sample-configurations).
+
+For a runnable example that maps HELICS interfaces to simulator properties and communicators, see the [GridDyn all-bindings JSON example](https://github.com/LLNL/GridDyn/blob/main/examples/helics/all_bindings.json).
+
 The following JSON file configures a combination federate with both value and message interfaces. Interface names are local by default, so the input's target includes the federate name.
 
 ```json
