@@ -1172,6 +1172,48 @@ Defines the default destination for a message sent from this endpoint.
 
 To give an endpoint another name, use the federate-level `aliases` mapping.
 
+### Endpoint connection options
+
+Set these options on an entry in `endpoints` in JSON or TOML. Boolean options also work in the endpoint's `flags` list. The configuration parser accepts camelCase spellings such as `connectionRequired`. When using the API, call `helicsEndpointSetOption` with the corresponding constant before adding targets. See the [Endpoint C API](api-reference/C_API.md#endpoint).
+
+| Configuration key              | API constant                                        | Effect                                                                                                                            |
+| ------------------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `connection_required`          | `HELICS_HANDLE_OPTION_CONNECTION_REQUIRED`          | Treat unresolved targets as errors. A targeted endpoint must have at least one connection to enter execution.                     |
+| `connection_optional`          | `HELICS_HANDLE_OPTION_CONNECTION_OPTIONAL`          | Suppress the usual warning for an unresolved target and clear the required flag.                                                  |
+| `single_connection_only`       | `HELICS_HANDLE_OPTION_SINGLE_CONNECTION_ONLY`       | Set to `true` to require one connection on a targeted endpoint. Set to `false` to clear the count requirement.                    |
+| `multiple_connections_allowed` | `HELICS_HANDLE_OPTION_MULTIPLE_CONNECTIONS_ALLOWED` | On endpoints, `true` requires one connection and `false` clears the count requirement.                                            |
+| `connections`                  | `HELICS_HANDLE_OPTION_CONNECTIONS`                  | Set the required connection count for a targeted endpoint. The default is `0`, which leaves the count unrestricted.               |
+| `reconnectable`                | `HELICS_HANDLE_OPTION_RECONNECTABLE`                | Allow a connection to be restored when the peer interface is recreated in a dynamic federation.                                   |
+
+HELICS checks targeted endpoint connection counts during initialization using both incoming and outgoing connections. `helicsEndpointGetOption` with `HELICS_HANDLE_OPTION_CONNECTIONS` reports the current number of outgoing connections.
+
+For example, the targeted endpoint below requires one connection to `monitor/events`.
+
+```json
+{
+  "endpoints": [
+    {
+      "name": "events",
+      "targeted": true,
+      "destination_targets": ["monitor/events"],
+      "connection_required": true,
+      "single_connection_only": true
+    }
+  ]
+}
+```
+
+### Endpoint direction options
+
+Set these Boolean options through `helicsEndpointSetOption` in C or `Endpoint::setOption` in C++. The endpoint JSON and TOML parser does not recognize `source_only`, `receive_only`, `sourceOnly`, or `receiveOnly` as endpoint option names.
+
+| Option                       | API constant                        | Effect                                                                                   |
+| ---------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------- |
+| Source only (`sourceOnly`)   | `HELICS_HANDLE_OPTION_SOURCE_ONLY`  | Discard incoming messages addressed to the endpoint.                                     |
+| Receive only (`receiveOnly`) | `HELICS_HANDLE_OPTION_RECEIVE_ONLY` | Reject destination targets and calls that send a message object through the endpoint.    |
+
+For a receive-only interface defined in a configuration file, use [`datasinks`](#datasinks).
+
 ---
 
 ### `subscriptions` [null]

@@ -102,6 +102,8 @@ Endpoints can have a `"type"` which is a user defined string. HELICS currently d
 
 Unlike HELICS values which are persistent (meaning they are continuously available throughout the co-simulation), HELICS messages are only readable once when collected from an endpoint. Once that collection is made, the message only exists within the memory of the collecting message federate. If another message federate needs the information, a new message must be created and sent to the appropriate endpoint.
 
+See the [endpoint configuration reference](../../references/configuration_options_reference.md#endpoint-options) for targeted endpoints, connection requirements, and direction options.
+
 ##### Native HELICS Filters
 
 Filters are objects that can be used to disrupt message packets in a manner similar to communications networks. Filters are associated with the HELICS core, which in turn manages a federate's endpoints. Typical filtering actions might be delaying the transmission of a message or randomly dropping a certain percentage of the received messages. Filters can also be defined to operate on messages being sent ("source filters") and/or messages being received ("destination filters").
