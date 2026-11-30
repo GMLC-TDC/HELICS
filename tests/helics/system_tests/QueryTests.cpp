@@ -1137,13 +1137,14 @@ TEST_F(query, documented_queries)
             continue;
         }
 
-        SCOPED_TRACE(section + ": " + line);
+        SCOPED_TRACE(::testing::Message() << section << ": " << line);
         ASSERT_TRUE(line.starts_with("| `")) << "Expected a query name in backticks";
         const auto nameEnd = line.find('`', 3);
         ASSERT_NE(nameEnd, std::string::npos);
         const auto name = line.substr(3, nameEnd - 3);
         std::istringstream fields(line.substr(nameEnd + 1));
-        char firstSeparator{}, secondSeparator{};
+        char firstSeparator{};
+        char secondSeparator{};
         std::string responseType;
         ASSERT_TRUE(fields >> firstSeparator >> responseType >> secondSeparator);
         ASSERT_EQ(firstSeparator, '|');
