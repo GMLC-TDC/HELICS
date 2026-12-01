@@ -36,7 +36,7 @@ SPDX-License-Identifier: BSD-3-Clause
 // the state a broker reports for one of the cores it knows
 static std::string coreState(helics::Broker& brk, const std::string& coreName)
 {
-    const auto reply = brk.query(brk.getIdentifier(), "current_state");
+    auto reply = brk.query(brk.getIdentifier(), "current_state");
     if (reply.starts_with('#')) {
         // the broker no longer answers queries
         return reply;
@@ -341,6 +341,7 @@ TEST(broker_timeout, core_fail_timeout_with_traffic)
         }
         catch (const helics::HelicsException&) {
             // the federation errors once the lost core is detected
+            stop = true;
         }
     };
     std::thread traffic1(traffic, Fed1.get(), &pub1);
@@ -1387,7 +1388,7 @@ static void loseCoreWithoutFederate(const std::string& tag, bool underSubbroker)
     Fed1->finalize();
     Fed3->finalize();
     core->disconnect();
-    if (sub) {
+    if (underSubbroker) {
         sub->disconnect();
     }
     brk->disconnect();
@@ -1477,7 +1478,7 @@ static void loseCoreBeforeInit(const std::string& tag, bool underSubbroker, bool
         Fed2->finalize();
     }
     core->disconnect();
-    if (sub) {
+    if (underSubbroker) {
         sub->disconnect();
     }
     brk->disconnect();
@@ -2472,9 +2473,11 @@ static void loseCoreAfterLeave(const std::string& tag, bool underSubbroker)
         FedC->finalize();
     }
     catch (const helics::HelicsException&) {
+        // the federate may already be in an error state
+        ;
     }
     core->disconnect();
-    if (sub) {
+    if (underSubbroker) {
         sub->disconnect();
     }
     brk->disconnect();
@@ -2486,10 +2489,10 @@ TEST(broker_timeout, lost_core_after_clean_leave_disconnects_federate)
 }
 
 // wait for an async call of a federate, for at most the given time
-static bool asyncDone(helics::Federate& fed, int ms = 5000)
+static bool asyncDone(helics::Federate& fed, int waitMs = 5000)
 {
     return waitForCondition([&fed]() { return fed.isAsyncOperationCompleted(); },
-                            std::chrono::milliseconds(ms));
+                            std::chrono::milliseconds(waitMs));
 }
 
 // fed2 (reentrant, on its own core) moves through the brokers named in path ("root", "sub1",
@@ -2511,8 +2514,10 @@ static void rejoinAlong(const std::string& tag,
                                               "--dynamic --broker=" + brk->getIdentifier());
     sub2->connect();
     auto addr = [&](const std::string& where) {
-        return where == "root" ? brk->getIdentifier() :
-                                 (where == "sub1" ? sub1->getIdentifier() : sub2->getIdentifier());
+        if (where == "root") {
+            return brk->getIdentifier();
+        }
+        return where == "sub1" ? sub1->getIdentifier() : sub2->getIdentifier();
     };
     helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
     fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
@@ -2546,9 +2551,9 @@ static void rejoinAlong(const std::string& tag,
     FedY->enterExecutingModeComplete();
 
     std::vector<helics::Federate*> others{Fed1.get(), FedX.get(), FedY.get()};
-    auto requestAll = [&others](double t) {
+    auto requestAll = [&others](double now) {
         for (auto* fed : others) {
-            fed->requestTimeAsync(t);
+            fed->requestTimeAsync(now);
         }
     };
     auto completeAll = [&others]() {
@@ -2564,9 +2569,9 @@ static void rejoinAlong(const std::string& tag,
         return done;
     };
     std::vector<std::shared_ptr<helics::Core>> oldCores;
-    double t = 0.0;
-    bool ok{true};
-    for (std::size_t step = 1; step < path.size() && ok; ++step) {
+    double now = 0.0;
+    bool good{true};
+    for (std::size_t step = 1; step < path.size() && good; ++step) {
         bool othersPending{false};
         if (halt && step == 1) {
             auto core = Fed2->getCorePointer();
@@ -2574,35 +2579,35 @@ static void rejoinAlong(const std::string& tag,
             ASSERT_TRUE(tcr);
             tcr->getCommsObjectPointer()->haltComms();
             oldCores.push_back(core);
-            ok =
+            good =
                 waitForCondition([&brk]() { return federateState(*brk, "fed2") == "disconnected"; },
                                  std::chrono::milliseconds(20000));
-            EXPECT_TRUE(ok) << tag << ": the root never dropped the lost fed2";
-            if (ok && pending) {
-                t += 1.0;
-                requestAll(t);
+            EXPECT_TRUE(good) << tag << ": the root never dropped the lost fed2";
+            if (good && pending) {
+                now += 1.0;
+                requestAll(now);
                 othersPending = true;
-            } else if (ok && rootArgs.find("disconnect_on") != std::string::npos) {
+            } else if (good && rootArgs.find("disconnect_on") != std::string::npos) {
                 // with the option the others go on without it
-                t += 1.0;
-                requestAll(t);
-                ok = completeAll();
-                EXPECT_TRUE(ok) << tag << ": the others did not step without fed2";
+                now += 1.0;
+                requestAll(now);
+                good = completeAll();
+                EXPECT_TRUE(good) << tag << ": the others did not step without fed2";
             }
         } else {
             Fed2->finalize();
-            ok =
+            good =
                 waitForCondition([&brk]() { return federateState(*brk, "fed2") == "disconnected"; },
                                  std::chrono::milliseconds(5000));
-            EXPECT_TRUE(ok) << tag << ": the root never saw fed2 leave";
-            if (ok) {
-                t += 1.0;
-                requestAll(t);
-                ok = completeAll();
-                EXPECT_TRUE(ok) << tag << " step " << step << ": the others did not step";
+            EXPECT_TRUE(good) << tag << ": the root never saw fed2 leave";
+            if (good) {
+                now += 1.0;
+                requestAll(now);
+                good = completeAll();
+                EXPECT_TRUE(good) << tag << " step " << step << ": the others did not step";
             }
         }
-        if (!ok) {
+        if (!good) {
             break;
         }
         helics::FederateInfo fedInfo2(CORE_TYPE_TO_TEST);
@@ -2612,42 +2617,42 @@ static void rejoinAlong(const std::string& tag,
         auto& in2 = Fed2->registerSubscription("pubx" + tag);
         auto& pub2 = Fed2->registerGlobalPublication<double>("pub2" + tag);
         Fed2->enterExecutingModeAsync();
-        ok = asyncDone(*Fed2);
-        EXPECT_TRUE(ok) << tag << " step " << step << " (" << path[step]
-                        << "): fed2 did not enter executing mode";
-        if (!ok) {
+        good = asyncDone(*Fed2);
+        EXPECT_TRUE(good) << tag << " step " << step << " (" << path[step]
+                          << "): fed2 did not enter executing mode";
+        if (!good) {
             break;
         }
         Fed2->enterExecutingModeComplete();
         if (othersPending) {
-            Fed2->requestTimeAsync(t);
-            ok = asyncDone(*Fed2) && completeAll();
-            EXPECT_TRUE(ok) << tag << ": the waiting federates were not granted";
-            if (!ok) {
+            Fed2->requestTimeAsync(now);
+            good = asyncDone(*Fed2) && completeAll();
+            EXPECT_TRUE(good) << tag << ": the waiting federates were not granted";
+            if (!good) {
                 break;
             }
             Fed2->requestTimeComplete();
         }
-        const double vx = 10.0 * static_cast<double>(step);
-        const double v2 = -vx;
-        for (int round = 0; round < 2 && ok; ++round) {
-            pubx.publish(vx);
-            pub2.publish(v2);
-            t += 1.0;
-            requestAll(t);
-            Fed2->requestTimeAsync(t);
-            ok = asyncDone(*Fed2) && completeAll();
-            EXPECT_TRUE(ok) << tag << " step " << step << " round " << round << ": no grant";
-            if (ok) {
+        const double valX = 10.0 * static_cast<double>(step);
+        const double val2 = -valX;
+        for (int round = 0; round < 2 && good; ++round) {
+            pubx.publish(valX);
+            pub2.publish(val2);
+            now += 1.0;
+            requestAll(now);
+            Fed2->requestTimeAsync(now);
+            good = asyncDone(*Fed2) && completeAll();
+            EXPECT_TRUE(good) << tag << " step " << step << " round " << round << ": no grant";
+            if (good) {
                 Fed2->requestTimeComplete();
             }
         }
-        if (ok) {
-            EXPECT_DOUBLE_EQ(in2.getDouble(), vx) << tag << " step " << step << " fedx -> fed2";
-            EXPECT_DOUBLE_EQ(inx2.getDouble(), v2) << tag << " step " << step << " fed2 -> fedx";
+        if (good) {
+            EXPECT_DOUBLE_EQ(in2.getDouble(), valX) << tag << " step " << step << " fedx -> fed2";
+            EXPECT_DOUBLE_EQ(inx2.getDouble(), val2) << tag << " step " << step << " fed2 -> fedx";
         }
     }
-    if (!ok) {
+    if (!good) {
         // release whatever still waits so the test ends
         Fed1->globalError(-1, "end test");
     }
@@ -2662,6 +2667,8 @@ static void rejoinAlong(const std::string& tag,
             fed->finalize();
         }
         catch (const helics::HelicsException&) {
+            // the federate may already be in an error state
+            ;
         }
     }
     for (auto& core : oldCores) {
@@ -2766,6 +2773,8 @@ TEST(broker_timeout, lost_reentrant_fed_rejoin_waits_for_idle_dependents)
         Fed1->finalize();
     }
     catch (const helics::HelicsException&) {
+        // the federate may already be in an error state
+        ;
     }
     core->disconnect();
     brk->disconnect();

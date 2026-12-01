@@ -3860,12 +3860,9 @@ bool CoreBroker::isEmptySubbroker(const BasicBrokerInfo& brk) const
     if (!hadChildren) {
         return false;
     }
-    for (const auto& fed : mFederates) {
-        if (fed.parent == brk.global_id && fed.state < ConnectionState::ERROR_STATE) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::none_of(mFederates, [&brk](const auto& fed) {
+        return fed.parent == brk.global_id && fed.state < ConnectionState::ERROR_STATE;
+    });
 }
 
 bool CoreBroker::releaseEmptySubbrokers()
@@ -4002,12 +3999,9 @@ bool CoreBroker::isCoreWithoutFederates(const BasicBrokerInfo* brk) const
     if (brk == nullptr || !brk->_core) {
         return false;
     }
-    for (const auto& fed : mFederates) {
-        if (fed.parent == brk->global_id && fed.state < ConnectionState::ERROR_STATE) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::none_of(mFederates, [&brk](const auto& fed) {
+        return fed.parent == brk->global_id && fed.state < ConnectionState::ERROR_STATE;
+    });
 }
 
 std::vector<GlobalBrokerId> CoreBroker::brokerAndBelow(GlobalBrokerId brkid) const
@@ -4084,7 +4078,7 @@ void CoreBroker::sendLostFederateDisconnect(GlobalFederateId fedid)
         if (fed.global_id == fedid || fed.state >= ConnectionState::ERROR_STATE) {
             continue;
         }
-        ActionMessage dis(CMD_DISCONNECT, fedid, fed.global_id);
+        const ActionMessage dis(CMD_DISCONNECT, fedid, fed.global_id);
         transmit(fed.route, dis);
     }
 }
