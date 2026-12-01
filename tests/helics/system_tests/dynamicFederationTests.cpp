@@ -358,7 +358,7 @@ class TraceCounter {
     }
     TraceCounter(const TraceCounter&) = delete;
     TraceCounter& operator=(const TraceCounter&) = delete;
-    int count() const { return mState->count.load(); }
+    [[nodiscard]] int count() const { return mState->count.load(); }
 
   private:
     struct State {
