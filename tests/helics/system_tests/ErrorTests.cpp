@@ -51,7 +51,7 @@ TEST_F(error_tests, duplicate_federate_names2)
 // the state a broker reports for one of the cores it knows, or "missing"
 static std::string reportedCoreState(helics::Broker& brk, const std::string& coreName)
 {
-    const auto reply = brk.query(brk.getIdentifier(), "current_state");
+    auto reply = brk.query(brk.getIdentifier(), "current_state");
     if (reply.starts_with('#')) {
         return reply;
     }
@@ -112,7 +112,7 @@ static void refuseOnlyFederate(const std::string& tag, bool underSubbroker)
     EXPECT_DOUBLE_EQ(static_cast<double>(fed2->requestTimeComplete()), 1.0);
     fed1->finalize();
     fed2->finalize();
-    if (sub) {
+    if (underSubbroker) {
         sub->disconnect();
     }
     brk->disconnect();
