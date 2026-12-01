@@ -3574,19 +3574,36 @@ void CoreBroker::processError(ActionMessage& command)
         return;
     }
 
+    // a federate or core dropped already stays dropped: messages for it are dropped by its state,
+    // and back in an error state they would be routed again, between this broker and its parent
+    // for good. A core that stopped past the timeout sends its federate's error when it runs again
+    bool dropped{false};
     auto* brk = getBrokerById(GlobalBrokerId{command.source_id});
     if (brk == nullptr) {
         auto fed = mFederates.find(command.source_id);
         if (fed != mFederates.end()) {
-            fed->state = ConnectionState::ERROR_STATE;
+            dropped = (fed->state == ConnectionState::DISCONNECTED);
+            if (!dropped) {
+                fed->state = ConnectionState::ERROR_STATE;
+            }
         }
     } else {
-        brk->state = ConnectionState::ERROR_STATE;
+        dropped = (brk->state == ConnectionState::DISCONNECTED);
+        if (!dropped) {
+            brk->state = ConnectionState::ERROR_STATE;
+        }
     }
 
     switch (command.action()) {
         case CMD_LOCAL_ERROR:
         case CMD_ERROR:
+            if (dropped) {
+                LOG_CONNECTIONS(parent_broker_id,
+                                getIdentifier(),
+                                fmt::format("ignoring error from {}, already dropped",
+                                            command.source_id.baseValue()));
+                break;
+            }
             if (terminate_on_error) {
                 // upgrade the error to a global error and reprocess
                 command.setAction(CMD_GLOBAL_ERROR);

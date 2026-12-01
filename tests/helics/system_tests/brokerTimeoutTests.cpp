@@ -2835,3 +2835,83 @@ TEST(broker_timeout, lost_core_after_clean_leave_disconnects_federate_subbroker)
 {
     loseCoreAfterLeave("sub", true);
 }
+
+// the federate of a core that stopped past the timeout runs again, finds its core has lost the
+// broker and sends its local error on; the brokers dropped it already and must keep dropping what
+// is sent to it, instead of passing it between the root and the subbroker for good
+TEST(broker_timeout, late_error_from_dropped_federate_keeps_it_dropped)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                             "--dynamic --timeout=1s --tick=200ms -f 2");
+    brk->connect();
+    auto sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                             "--dynamic --broker=" + brk->getIdentifier());
+    sub->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "lateerrroot";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
+    fedInfo.coreName = "lateerrsub";
+    fedInfo.coreInitString = "--broker=" + sub->getIdentifier();
+    fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
+    auto Fed2 = std::make_shared<helics::ValueFederate>("fed2", fedInfo);
+
+    Fed1->registerSubscription("pub2");
+    Fed1->registerGlobalPublication<double>("pub1");
+    Fed2->registerGlobalPublication<double>("pub2");
+    Fed2->registerSubscription("pub1");
+
+    Fed1->enterExecutingModeAsync();
+    Fed2->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+
+    const int fed1Id = federateId(*brk, "fed1");
+    const int fed2Id = federateId(*brk, "fed2");
+    ASSERT_GT(fed1Id, 0);
+    ASSERT_GT(fed2Id, 0);
+
+    auto core = Fed2->getCorePointer();
+    auto tcr = std::dynamic_pointer_cast<helics::testcore::TestCore>(core);
+    ASSERT_TRUE(tcr);
+    tcr->getCommsObjectPointer()->haltComms();  // the core stops answering
+    tcr.reset();
+
+    ASSERT_TRUE(waitForCondition([&brk]() { return federateState(*brk, "fed2") == "disconnected"; },
+                                 std::chrono::milliseconds(8000)));
+    ASSERT_TRUE(waitForCondition([&sub]() { return federateState(*sub, "fed2") == "disconnected"; },
+                                 std::chrono::milliseconds(3000)));
+
+    // what the federate sends once it runs again: its time coordinator's local error, with no text
+    auto tsub = std::dynamic_pointer_cast<helics::CoreBroker>(sub);
+    ASSERT_TRUE(tsub);
+    helics::ActionMessage lateError(helics::CMD_LOCAL_ERROR);
+    lateError.source_id = helics::GlobalFederateId(fed2Id);
+    lateError.dest_id = helics::GlobalFederateId(fed1Id);
+    tsub->addActionMessage(lateError);
+    sub->query("root", "current_state", HELICS_SEQUENCING_MODE_ORDERED);
+    brk->query("root", "current_state", HELICS_SEQUENCING_MODE_ORDERED);
+    EXPECT_EQ(federateState(*brk, "fed2"), "disconnected");
+    EXPECT_EQ(federateState(*sub, "fed2"), "disconnected");
+
+    // something still on its way to the dropped federate
+    auto atSub = countTraceLines(*sub, " to " + std::to_string(fed2Id));
+    auto root = std::dynamic_pointer_cast<helics::CoreBroker>(brk);
+    ASSERT_TRUE(root);
+    helics::ActionMessage request(helics::CMD_TIME_REQUEST);
+    request.source_id = helics::GlobalFederateId(fed1Id);
+    request.dest_id = helics::GlobalFederateId(fed2Id);
+    request.actionTime = 1.0;
+    root->addActionMessage(request);
+    // a fixed window: a message going round between the two brokers passes the subbroker many
+    // times within it
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT_LE(atSub->load(), 2);
+    sub->setLoggingLevel(HELICS_LOG_LEVEL_WARNING);
+
+    Fed1->finalize();
+    core->disconnect();
+    sub->disconnect();
+    brk->disconnect();
+}
