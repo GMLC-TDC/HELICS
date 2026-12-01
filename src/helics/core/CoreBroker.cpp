@@ -3645,6 +3645,18 @@ void CoreBroker::processBrokerDisconnect(ActionMessage& command, BasicBrokerInfo
         }
     }
 
+    if (!isRootc && dynamicFederation && brk != nullptr &&
+        brk->state >= ConnectionState::DISCONNECTED && !checkActionFlag(command, error_flag)) {
+        // it was already dropped as lost, and a dynamic subbroker stays up after that for a
+        // federate to rejoin; a core whose process stopped past the timeout sends this once it
+        // runs again, and it must not take the subbroker down now
+        LOG_CONNECTIONS(parent_broker_id,
+                        getIdentifier(),
+                        fmt::format("ignoring disconnect from {}({}), already dropped",
+                                    brk->name,
+                                    command.source_id.baseValue()));
+        return;
+    }
     if (brk != nullptr) {
         LOG_CONNECTIONS(parent_broker_id,
                         getIdentifier(),
