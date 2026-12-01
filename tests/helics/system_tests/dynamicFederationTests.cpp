@@ -360,7 +360,7 @@ class TraceCounter {
     }
     TraceCounter(const TraceCounter&) = delete;
     TraceCounter& operator=(const TraceCounter&) = delete;
-    int count() const { return mState->count.load(); }
+    [[nodiscard]] int count() const { return mState->count.load(); }
 
   private:
     struct State {
@@ -801,10 +801,10 @@ TEST(dynamic_federation, endpoint_federate_rejoining_under_subbroker_depends_on_
     waitForCondition([&Fed2Redo, &deps, rootId]() {
         Fed2Redo.query("root", "global_flush");
         deps = timeDependencies(Fed2Redo);
-        return std::find(deps.begin(), deps.end(), rootId) != deps.end();
+        return std::ranges::find(deps, rootId) != deps.end();
     });
-    EXPECT_NE(std::find(deps.begin(), deps.end(), rootId), deps.end());
-    EXPECT_EQ(std::find(deps.begin(), deps.end(), subId), deps.end());
+    EXPECT_NE(std::ranges::find(deps, rootId), deps.end());
+    EXPECT_EQ(std::ranges::find(deps, subId), deps.end());
 
     Fed2Redo.finalize();
     FedX->finalize();
@@ -896,6 +896,8 @@ TEST(dynamic_federation, rejoin_at_root_gets_data_from_subbroker_federate)
                 fed->requestTimeComplete();
             }
             catch (const helics::HelicsException&) {
+                // the federate may already be in an error state
+                ;
             }
         }
     }
@@ -909,6 +911,8 @@ TEST(dynamic_federation, rejoin_at_root_gets_data_from_subbroker_federate)
         Fed1->finalize();
     }
     catch (const helics::HelicsException&) {
+        // the federate may already be in an error state
+        ;
     }
     sub->disconnect();
     brk->disconnect();
