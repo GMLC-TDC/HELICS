@@ -18,6 +18,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "helics/core/ActionMessage.hpp"
 #include "helics/core/CommonCore.hpp"
 #include "helics/core/CoreBroker.hpp"
+#include "helics/network/test/TestBroker.h"
 #include "helics/network/test/TestComms.h"
 #include "helics/network/test/TestCore.h"
 
@@ -1090,6 +1091,37 @@ TEST(broker_timeout, reentrant_fed_late_disconnect_of_dropped_core)
     EXPECT_TRUE(sub->waitForDisconnect(std::chrono::milliseconds(3000)));
     EXPECT_TRUE(brk->waitForDisconnect(std::chrono::milliseconds(3000)));
     core->disconnect();
+    sub->disconnect();
+    brk->disconnect();
+}
+
+// a subbroker that loses its parent ends, so its process can exit and be started again
+TEST(broker_timeout, subbroker_that_lost_its_parent_terminates)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                             "--dynamic --timeout=1s --tick=200ms -f 1");
+    brk->connect();
+    auto sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                             "--dynamic --timeout=1s --tick=200ms --broker=" +
+                                                 brk->getIdentifier());
+    sub->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreName = "lostparentcore";
+    fedInfo.coreInitString = "--broker=" + sub->getIdentifier();
+    fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
+    auto Fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
+    Fed1->registerGlobalPublication<double>("pub1");
+    Fed1->enterExecutingMode();
+
+    auto root = std::dynamic_pointer_cast<helics::testcore::TestBroker>(brk);
+    ASSERT_TRUE(root);
+    root->getCommsObjectPointer()->haltComms();  // the parent stops answering
+
+    EXPECT_TRUE(sub->waitForDisconnect(std::chrono::milliseconds(8000)));
+    EXPECT_FALSE(sub->isConnected());
+    Fed1->getCorePointer()->disconnect();
     sub->disconnect();
     brk->disconnect();
 }

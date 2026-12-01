@@ -2835,10 +2835,12 @@ bool CoreBroker::waitForDisconnect(std::chrono::milliseconds msToWait) const
 void CoreBroker::processDisconnect(bool skipUnregister)
 {
     auto cBrokerState = getBrokerState();
-    if (cBrokerState >= BrokerState::TERMINATING) {
+    if (cBrokerState == BrokerState::ERRORED) {
+        // a broker that lost its parent stops in this state; finish so its process can end
+        brokerDisconnect();
+    } else if (cBrokerState >= BrokerState::TERMINATING) {
         return;
-    }
-    if (cBrokerState > BrokerState::CONFIGURED) {
+    } else if (cBrokerState > BrokerState::CONFIGURED) {
         LOG_CONNECTIONS(parent_broker_id, getIdentifier(), "||disconnecting");
         setBrokerState(BrokerState::TERMINATING);
         brokerDisconnect();
