@@ -6,6 +6,7 @@ SPDX-License-Identifier: BSD-3-Clause
 */
 
 #include "../application_api/testFixtures.hpp"
+#include "../sequencing_tests/sequencingHelpers.hpp"
 #include "helics/common/JsonProcessingFunctions.hpp"
 #include "helics/core/core-exceptions.hpp"
 
@@ -15,7 +16,6 @@ SPDX-License-Identifier: BSD-3-Clause
 /** these test cases test out the value converters
  */
 #include "helics/application_api.hpp"
-#include "helics/network/test/TestBroker.h"
 #include "helics/network/test/TestComms.h"
 #include "helics/network/test/TestCore.h"
 
@@ -347,15 +347,15 @@ TEST(broker_timeout, broker_fail_timeout_with_core_traffic)
 
     EXPECT_TRUE(waitForCondition([&steps]() { return steps.load() >= 20; },
                                  std::chrono::milliseconds(5000)));
-    auto tbrk = std::dynamic_pointer_cast<helics::testcore::TestBroker>(brk);
-    ASSERT_TRUE(tbrk);
-    tbrk->getCommsObjectPointer()->haltComms();  // the broker goes silent
+    // hold everything the broker sends, so it goes silent without disconnecting
+    auto held = helics::delayMessages(brk.get(), 0, 8000);
 
     // detection takes at most two timeouts and a tick
     EXPECT_TRUE(
         waitForCondition([&errored]() { return errored.load(); }, std::chrono::milliseconds(6000)));
     stop.store(true);
     traffic.join();
+    held.wait();
     Fed1->finalize();
     brk->disconnect();
 }
