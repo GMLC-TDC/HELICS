@@ -1207,7 +1207,10 @@ void CoreBroker::processCommand(ActionMessage&& command)
             break;
 
         case CMD_TICK:
-            if (getBrokerState() == BrokerState::OPERATING &&
+            // connections are checked before init as well, so a core that stops answering then
+            // does not hold up the federation
+            if (getBrokerState() >= BrokerState::CONNECTED &&
+                getBrokerState() <= BrokerState::OPERATING &&
                 (isReasonForTick(command.messageID, TickForwardingReasons::NO_COMMS) ||
                  isReasonForTick(command.messageID, TickForwardingReasons::PING_RESPONSE))) {
                 timeoutMon->tick(this);
@@ -3760,6 +3763,7 @@ void CoreBroker::processDisconnectCommand(ActionMessage& command)
                 break;
             }
             if (brk != nullptr) {
+                const bool wasInitReady = isInitReady();
                 if (command.dest_id == brk->global_id && !isRootc &&
                     getBrokerState() == BrokerState::OPERATING) {
                     // a higher broker dropped it without knowing its federates; those that cannot
@@ -3767,6 +3771,7 @@ void CoreBroker::processDisconnectCommand(ActionMessage& command)
                     disconnectLostFederates(brk->global_id, false);
                 }
                 disconnectBroker(*brk);
+                initAfterDroppedConnection(wasInitReady);
                 if (isRootc && releaseEmptySubbrokers() &&
                     getAllConnectionState() >= ConnectionState::DISCONNECTED) {
                     timeCoord->disconnect();
@@ -3962,8 +3967,8 @@ void CoreBroker::markAsDisconnected(GlobalBrokerId brkid)
 
 bool CoreBroker::isCoreWithoutFederates(const BasicBrokerInfo* brk) const
 {
-    // before the federation runs a core may still be about to register its federate
-    if (brk == nullptr || !brk->_core || getBrokerState() != BrokerState::OPERATING) {
+    // also before init: a core that stopped answering will not register a federate any more
+    if (brk == nullptr || !brk->_core) {
         return false;
     }
     for (const auto& fed : mFederates) {
@@ -4076,7 +4081,9 @@ void CoreBroker::disconnectBroker(BasicBrokerInfo& brk)
 
 void CoreBroker::disconnectLostBroker(BasicBrokerInfo& brk)
 {
-    const bool operating = getBrokerState() == BrokerState::OPERATING;
+    const bool running =
+        getBrokerState() >= BrokerState::CONNECTED && getBrokerState() <= BrokerState::OPERATING;
+    const bool wasInitReady = isInitReady();
     const auto lostId = brk.global_id;
     const bool lostCore = brk._core;
     ActionMessage dis(CMD_DISCONNECT);
@@ -4084,7 +4091,8 @@ void CoreBroker::disconnectLostBroker(BasicBrokerInfo& brk)
     dis.dest_id = parent_broker_id;
     setActionFlag(dis, error_flag);
     processDisconnectCommand(dis);
-    if (!isRootc && operating) {
+    initAfterDroppedConnection(wasInitReady);
+    if (!isRootc && running) {
         // higher brokers still see it as connected otherwise
         ActionMessage lost(lostCore ? CMD_DISCONNECT_CORE : CMD_DISCONNECT_BROKER);
         lost.source_id = lostId;
@@ -5371,6 +5379,35 @@ int CoreBroker::getCountableFederates() const
         }
     }
     return cnt;
+}
+
+bool CoreBroker::isInitReady() const
+{
+    return getBrokerState() == BrokerState::CONNECTED && allInitReady();
+}
+
+void CoreBroker::initAfterDroppedConnection(bool wasInitReady)
+{
+    // the dropped connection may have been the last one the init was waiting for
+    if (wasInitReady || !isInitReady()) {
+        return;
+    }
+    if (isRootc) {
+        LOG_TIMING(global_broker_id_local, "root", "entering initialization mode");
+        LOG_SUMMARY(global_broker_id_local, "root", generateFederationSummary());
+        executeInitializationOperations(initIterating);
+        return;
+    }
+    LOG_TIMING(global_broker_id_local, getIdentifier(), "entering initialization mode");
+    checkDependencies();
+    ActionMessage init(CMD_INIT);
+    init.source_id = global_broker_id_local;
+    init.dest_id = higher_broker_id;
+    init.sequenceID = initGeneration;
+    if (initIterating) {
+        setActionFlag(init, iteration_requested_flag);
+    }
+    transmit(parent_route_id, init);
 }
 
 bool CoreBroker::allInitReady() const

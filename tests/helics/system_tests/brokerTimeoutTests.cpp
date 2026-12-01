@@ -1298,6 +1298,101 @@ TEST(broker_timeout, lost_core_without_federate_is_dropped_subbroker)
     loseCoreWithoutFederate("sub", true);
 }
 
+// a core that registers and then stops answering before init, as one whose process died or that
+// never got the broker's answer; the federation must not wait for it
+static void loseCoreBeforeInit(const std::string& tag, bool underSubbroker, bool withFederate)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "-f2 --timeout=1s --tick=200ms");
+    brk->connect();
+    std::shared_ptr<helics::Broker> sub;
+    if (underSubbroker) {
+        sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                            "--timeout=1s --tick=200ms --broker=" +
+                                                brk->getIdentifier());
+        sub->connect();
+    }
+    auto& near = underSubbroker ? *sub : *brk;
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "cdeadroot" + tag;
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+    Fed1->enterExecutingModeAsync();
+
+    std::shared_ptr<helics::ValueFederate> deadFed;
+    std::shared_ptr<helics::Core> core;
+    if (withFederate) {
+        fedInfo.coreInitString = "--broker=" + near.getIdentifier();
+        fedInfo.coreName = "cdead" + tag;
+        deadFed = std::make_shared<helics::ValueFederate>("test2", fedInfo);
+        core = deadFed->getCorePointer();
+    } else {
+        core = helics::CoreFactory::create(CORE_TYPE_TO_TEST,
+                                           "cdead" + tag,
+                                           "--broker=" + near.getIdentifier());
+        ASSERT_TRUE(core->connect());
+    }
+    auto tcr = std::dynamic_pointer_cast<helics::testcore::TestCore>(core);
+    ASSERT_TRUE(tcr);
+    tcr->getCommsObjectPointer()->haltComms();
+    tcr.reset();
+
+    std::shared_ptr<helics::ValueFederate> Fed2;
+    if (!withFederate) {
+        // what a retry does: the federate comes back on a new core
+        fedInfo.coreInitString = "--broker=" + near.getIdentifier();
+        fedInfo.coreName = "cnew" + tag;
+        Fed2 = std::make_shared<helics::ValueFederate>("test2", fedInfo);
+        Fed2->enterExecutingModeAsync();
+    }
+    const bool settled = waitForCondition(
+        [&]() {
+            return Fed1->isAsyncOperationCompleted() ||
+                Fed1->getCurrentMode() == helics::Federate::Modes::ERROR_STATE;
+        },
+        std::chrono::milliseconds(10000));
+    EXPECT_TRUE(settled);
+    if (withFederate) {
+        // its federate cannot be told apart from a broken one, so the federation errors
+        EXPECT_THROW(Fed1->enterExecutingModeComplete(), helics::HelicsException);
+    } else if (settled) {
+        EXPECT_EQ(coreState(*brk, "cdead" + tag), "disconnected");
+        Fed1->enterExecutingModeComplete();
+        Fed2->enterExecutingModeComplete();
+        for (int step = 1; step <= 3; ++step) {
+            Fed2->requestTimeAsync(step);
+            EXPECT_DOUBLE_EQ(static_cast<double>(Fed1->requestTime(step)), step);
+            EXPECT_DOUBLE_EQ(static_cast<double>(Fed2->requestTimeComplete()), step);
+        }
+        Fed2->finalize();
+    }
+    Fed1->finalize();
+    if (Fed2) {
+        Fed2->finalize();
+    }
+    core->disconnect();
+    if (sub) {
+        sub->disconnect();
+    }
+    brk->disconnect();
+}
+
+TEST(broker_timeout, dead_core_before_init_is_dropped)
+{
+    loseCoreBeforeInit("root", false, false);
+}
+
+TEST(broker_timeout, dead_core_before_init_is_dropped_subbroker)
+{
+    loseCoreBeforeInit("sub", true, false);
+}
+
+TEST(broker_timeout, dead_core_with_federate_before_init_errors)
+{
+    loseCoreBeforeInit("fed", false, true);
+}
+
 // a core that is still alive may register its first federate long after it connected, also
 // once another member has left; it answers the pings in between and is not dropped
 static void registerFirstFederateLate(const std::string& tag, bool earlierLeave)

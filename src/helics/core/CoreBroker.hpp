@@ -407,6 +407,10 @@ class CoreBroker: public Broker, public BrokerBase {
     std::vector<GlobalBrokerId> brokerAndBelow(GlobalBrokerId brkid) const;
     /** check if a core has no federate that is still connected*/
     bool isCoreWithoutFederates(const BasicBrokerInfo* brk) const;
+    /** true before init once every connection has asked for it*/
+    bool isInitReady() const;
+    /** start the init that a dropped connection held up, if it was the last one missing*/
+    void initAfterDroppedConnection(bool wasInitReady);
     /** check to make sure there are no in-flight queries that need to be resolved*/
     void checkInFlightQueries(GlobalBrokerId brkid);
     /** run a check for a named interface*/
