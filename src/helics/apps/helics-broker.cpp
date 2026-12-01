@@ -8,6 +8,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "../application_api/Federate.hpp"
 #include "../application_api/queryFunctions.hpp"
 #include "../core/Broker.hpp"
+#include "../core/BrokerFactory.hpp"
 #include "../core/core-exceptions.hpp"
 #include "../core/helicsCLI11.hpp"
 #include "MultiBroker.hpp"
@@ -133,8 +134,14 @@ int main(int argc, char* argv[])  // NOLINT
                 // I am purposely making an object that creates and destroys itself on the same line
                 // because this will run until termination so will take a while
                 {
-                    helics::BrokerKeeper brkapp{cmdLine.remainArgs()};
+                    // the broker app removes the arguments it parses, such as the name and core
+                    // type, so each broker gets its own copy
+                    auto brokerArgs = cmdLine.remainArgs();
+                    const helics::BrokerKeeper brkapp{brokerArgs};
                 }
+                // the broker that ended holds its log file until it is destroyed; destroy it so
+                // the next broker, which has the same name, can open the file again
+                helics::BrokerFactory::cleanUpBrokers(std::chrono::milliseconds(500));
                 std::cout << "broker restart in 3 seconds" << std::endl;
                 std::this_thread::sleep_for(std::chrono::seconds(1));
                 std::cout << "broker restart in 2 seconds" << std::endl;
