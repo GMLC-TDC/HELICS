@@ -15,9 +15,11 @@ Everything within a major version number should be code compatible (with the exc
 
 - Replaced the bundled toml11 parser with toml++ for TOML configuration files and strings.
 - The C shared library now always includes the full HELICS apps API, including `helicsAppFree` and `helicsAppDestroy` in shared-library-only packages used by matHELICS. Set `HELICS_BUILD_APP_EXECUTABLES=OFF` to omit the standalone tools.
+- The interface generation workflow now regenerates the C API reference and Doxygen function index from the public C headers.
 
 ### Fixed
 
+- Corrected query names, response types, and usage examples in the query guide. A system test now checks the guide against a running federation.
 - Federate TOML configuration files now support `[core]` and `[broker]` sections, matching JSON configuration files.
 - Callback federates now honor the `stop_time` configured at creation.
 - Fixed an intermittent broker crash when an endpoint registered after a filter targeting it had closed. Closing an interface now clears its pending and reconnectable target requests.

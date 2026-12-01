@@ -22,9 +22,13 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <atomic>
 #include <chrono>
 #include <exception>
+#include <fstream>
 #include <future>
+#include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1100,6 +1104,74 @@ TEST_F(query, update_values_all)
     EXPECT_EQ(val["pub3"].get<double>(), 15.1);
     vFed1->finalize();
     helics::cleanupHelicsLibrary();
+}
+
+TEST_F(query, documented_queries)
+{
+    std::ifstream guide(TEST_DIR "/../../../docs/user-guide/advanced_topics/queries.md");
+    ASSERT_TRUE(guide) << "Could not open the query guide";
+
+    SetupTest<helics::CombinationFederate>(CoreTypes_simple[0], 1);
+    auto fed = GetFederateAs<helics::CombinationFederate>(0);
+    fed->enterInitializingMode();
+
+    const std::map<std::string, std::string> targets{{"### Federate Queries", "federate"},
+                                                     {"### Local Federate Queries", "federate"},
+                                                     {"### Core queries", "core"},
+                                                     {"### Broker queries", "root"}};
+    std::map<std::string, std::set<std::string>> documented;
+    std::set<std::string> sections;
+    std::string target;
+    std::string section;
+    for (std::string line; std::getline(guide, line);) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.starts_with('#')) {
+            section = line;
+            auto entry = targets.find(section);
+            target = (entry == targets.end()) ? "" : entry->second;
+        }
+        if (target.empty() || !line.starts_with('|') || line.starts_with("| Query") ||
+            line.starts_with("| ---")) {
+            continue;
+        }
+
+        SCOPED_TRACE(::testing::Message() << section << ": " << line);
+        ASSERT_TRUE(line.starts_with("| `")) << "Expected a query name in backticks";
+        const auto nameEnd = line.find('`', 3);
+        ASSERT_NE(nameEnd, std::string::npos);
+        const auto name = line.substr(3, nameEnd - 3);
+        std::istringstream fields(line.substr(nameEnd + 1));
+        char firstSeparator{};
+        char secondSeparator{};
+        std::string responseType;
+        ASSERT_TRUE(fields >> firstSeparator >> responseType >> secondSeparator);
+        ASSERT_EQ(firstSeparator, '|');
+        ASSERT_EQ(secondSeparator, '|');
+        EXPECT_TRUE(documented[target].insert(name).second) << "Duplicate query row";
+        sections.insert(section);
+
+        const auto response = fed->query(target, name);
+        const auto result = nlohmann::json::parse(response, nullptr, false);
+        EXPECT_FALSE(result.is_discarded()) << response;
+        EXPECT_FALSE(result.contains("error")) << response;
+        const auto allowedTypes = "/" + responseType + "/";
+        const auto actualType = "/" + std::string(result.type_name()) + "/";
+        EXPECT_NE(allowedTypes.find(actualType), std::string::npos)
+            << "Expected " << responseType << ", got " << result.type_name() << " in " << response;
+    }
+    EXPECT_EQ(sections.size(), targets.size()) << "Missing a query table";
+    for (const auto& [queryTarget, names] : documented) {
+        const auto advertised = nlohmann::json::parse(fed->query(queryTarget, "queries"));
+        ASSERT_TRUE(advertised.is_array());
+        for (const auto& name : advertised) {
+            ASSERT_TRUE(name.is_string());
+            EXPECT_TRUE(names.contains(name.get_ref<const std::string&>()))
+                << queryTarget << " advertises " << name << " but the guide omits it";
+        }
+    }
+    fed->finalize();
 }
 
 TEST_F(query, global_flush)
