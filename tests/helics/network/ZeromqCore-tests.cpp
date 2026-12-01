@@ -406,6 +406,58 @@ TEST(ZMQCore, zmqComm_transmit_through)
     std::this_thread::sleep_for(200ms);
 }
 
+// a message for a route that could not be connected is not sent to the parent, which would only
+// route it back; a message for a route that was never added still goes there
+TEST(ZMQCore, zmqComm_failed_route_not_sent_to_parent)
+{
+    // sleep to clear any residual from the previous test
+    std::this_thread::sleep_for(300ms);
+    std::atomic<int> acks{0};
+    std::atomic<bool> marker{false};
+    helics::zeromq::ZmqComms comm;
+    helics::zeromq::ZmqComms comm2;
+
+    comm.loadTargetInfo(host, host);
+    comm2.loadTargetInfo(host, "");
+
+    comm.setBrokerPort(23405);
+    comm.setName("tests");
+    comm2.setName("test2");
+    comm2.setPortNumber(23405);
+    comm.setPortNumber(23407);
+
+    comm.setCallback([](const helics::ActionMessage& /*m*/) {});
+    comm2.setCallback([&acks, &marker](const helics::ActionMessage& m) {
+        if (m.action() == helics::CMD_TICK) {
+            marker = true;
+        } else if (m.action() == helics::CMD_ACK) {
+            ++acks;
+        }
+    });
+
+    ASSERT_TRUE(comm2.connect());
+    ASSERT_TRUE(comm.connect());
+
+    // no port, so the route cannot be connected
+    comm.addRoute(helics::route_id(5), host);
+    comm.transmit(helics::route_id(5), helics::CMD_ACK);
+    comm.transmit(helics::route_id(6), helics::CMD_ACK);
+    comm.transmit(helics::parent_route_id, helics::CMD_ACK);
+    // everything for the parent goes over one socket in order, so once the marker sent last has
+    // arrived, so has anything that went to the parent before it
+    comm.transmit(helics::parent_route_id, helics::CMD_TICK);
+
+    for (int wait = 0; wait < 100 && !marker; ++wait) {
+        std::this_thread::sleep_for(20ms);
+    }
+    ASSERT_TRUE(marker);
+    EXPECT_EQ(acks, 2);
+
+    comm.disconnect();
+    comm2.disconnect();
+    std::this_thread::sleep_for(200ms);
+}
+
 TEST(ZMQCore, zmqComm_transmit_add_route)
 {
     // sleep to clear any residual from the previous test
