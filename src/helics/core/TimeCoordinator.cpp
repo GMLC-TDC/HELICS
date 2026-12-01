@@ -1200,8 +1200,10 @@ MessageProcessingResult TimeCoordinator::checkExecEntry(GlobalFederateId trigger
         if (ret == MessageProcessingResult::NEXT_STEP) {
             updateTimeFactors();
             if (dependencyCount() > 0) {
-                time_granted =
-                    generateAllowedTime(total.next) - (std::max)(info.period, info.timeDelta);
+                // one step before the next time of its dependencies, but never before time zero
+                time_granted = (std::max)(timeZero,
+                                          generateAllowedTime(total.next) -
+                                              (std::max)(info.period, info.timeDelta));
             } else {
                 time_granted = timeZero;
             }

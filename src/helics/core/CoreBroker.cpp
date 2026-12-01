@@ -5098,7 +5098,9 @@ void CoreBroker::checkDependencies()
             }
         }
 
-        if (timeCoord->getDependents().size() == 1) {  // if there is just one dependency remove it
+        // with a single member the root leaves the time chain, unless the federation is
+        // dynamic: a federate that joins later relies on the root to hold the others back
+        if (!dynamicFederation && timeCoord->getDependents().size() == 1) {
             auto depid{timeCoord->getDependents()[0]};
             auto dependencies = timeCoord->getDependencies();
             if (dependencies.size() == 1) {
