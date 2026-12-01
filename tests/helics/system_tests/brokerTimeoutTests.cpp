@@ -33,7 +33,7 @@ SPDX-License-Identifier: BSD-3-Clause
 // the state a broker reports for one of the cores it knows
 static std::string coreState(helics::Broker& brk, const std::string& coreName)
 {
-    const auto reply = brk.query(brk.getIdentifier(), "current_state");
+    auto reply = brk.query(brk.getIdentifier(), "current_state");
     if (reply.starts_with('#')) {
         // the broker no longer answers queries
         return reply;
@@ -310,6 +310,7 @@ TEST(broker_timeout, core_fail_timeout_with_traffic)
         }
         catch (const helics::HelicsException&) {
             // the federation errors once the lost core is detected
+            stop = true;
         }
     };
     std::thread traffic1(traffic, Fed1.get(), &pub1);
@@ -1138,7 +1139,7 @@ static void loseCoreWithoutFederate(const std::string& tag, bool underSubbroker)
     Fed1->finalize();
     Fed3->finalize();
     core->disconnect();
-    if (sub) {
+    if (underSubbroker) {
         sub->disconnect();
     }
     brk->disconnect();
@@ -1354,9 +1355,11 @@ static void loseCoreAfterLeave(const std::string& tag, bool underSubbroker)
         FedC->finalize();
     }
     catch (const helics::HelicsException&) {
+        // the federate may already be in an error state
+        ;
     }
     core->disconnect();
-    if (sub) {
+    if (underSubbroker) {
         sub->disconnect();
     }
     brk->disconnect();
