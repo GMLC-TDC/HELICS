@@ -3332,6 +3332,13 @@ void CoreBroker::processError(ActionMessage& command)
     }
 
     if (command.source_id == parent_broker_id || command.source_id == gRootBrokerID) {
+        if (command.action() != CMD_GLOBAL_ERROR && !terminate_on_error &&
+            command.dest_id.isValid() && command.dest_id != global_broker_id_local &&
+            command.dest_id != parent_broker_id) {
+            // an error for a single federate or core below this broker
+            routeMessage(command);
+            return;
+        }
         setBrokerState(BrokerState::ERRORED);
         if (command.action() == CMD_GLOBAL_ERROR) {
             setErrorState(command.messageID, command.payload.to_string());
