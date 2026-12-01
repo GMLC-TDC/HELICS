@@ -86,15 +86,16 @@ bool exeTestRunner::findFileLocation(const std::string& baseLocation, const std:
         return true;
     }
 
+    // a shell does not look in the working directory for a bare name, so use the full path
     std::filesystem::path tryPatht1 = target;
     if (std::filesystem::exists(tryPatht1)) {
-        exeString = tryPatht1.string();
+        exeString = std::filesystem::absolute(tryPatht1).string();
         return true;
     }
 
     std::filesystem::path tryPatht2 = (target + ".exe");
     if (std::filesystem::exists(tryPatht2)) {
-        exeString = tryPatht2.string();
+        exeString = std::filesystem::absolute(tryPatht2).string();
         return true;
     }
     return false;

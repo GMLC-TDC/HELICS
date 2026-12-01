@@ -4,22 +4,31 @@ Battelle Memorial Institute; Lawrence Livermore National Security, LLC; Alliance
 Innovation LLC.  See the top-level NOTICE for additional details. All rights reserved.
 SPDX-License-Identifier: BSD-3-Clause
 */
+#include "exeTestHelper.h"
 #include "helics/application_api/BrokerApp.hpp"
 #include "helics/application_api/CoreApp.hpp"
 #include "helics/application_api/Federate.hpp"
 #include "helics/core/BrokerFactory.hpp"
 #include "helics/core/CoreFactory.hpp"
 #include "helics/core/core-exceptions.hpp"
+#include "helics/core/coreTypeOperations.hpp"
 
 #include "gtest/gtest.h"
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#    include <signal.h>
+#    include <sys/types.h>
+#endif
 
 TEST(BrokerAppTests, constructor1)
 {
@@ -242,3 +251,88 @@ TEST(BrokerAppTests, file_logging_p2)
     helics::BrokerFactory::terminateAllBrokers();
     helics::CoreFactory::terminateAllCores();
 }
+
+#if !defined(DISABLE_SYSTEM_CALL_TESTS) && !defined(_WIN32)
+/** stop a program started in the background by its process id and wait for it to end*/
+static void stopProgram(const std::string& pidFile, std::future<int>& res)
+{
+    int pid{0};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (pid <= 0 && std::chrono::steady_clock::now() < deadline) {
+        std::ifstream in(pidFile);
+        in >> pid;
+        if (pid <= 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
+    ASSERT_GT(pid, 0) << "no process id for the program";
+    ::kill(pid, SIGTERM);
+    if (res.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+        ::kill(pid, SIGKILL);
+    }
+    res.wait();
+    std::filesystem::remove(pidFile);
+}
+
+/** a broker started again by helics_broker --autorestart keeps the name and core type it was
+given; the federations use the default port of the core type*/
+static void autorestartKeepsName(const std::string& coreTypeName)
+{
+    exeTestRunner brokerExe(HELICS_INSTALL_LOC, HELICS_BUILD_LOC, "helics_broker");
+    if (!brokerExe.isActive()) {
+        GTEST_SKIP() << "helics_broker not found";
+    }
+    const std::string pidFile = "autorestart_" + coreTypeName + ".pid";
+    std::filesystem::remove(pidFile);
+    // run it in the background of a shell so it can be stopped by its process id
+    auto res = brokerExe.runAsync("--autorestart -f 1 --coretype=" + coreTypeName +
+                                  " --name=restart_broker > /dev/null 2>&1 & echo $! > " + pidFile +
+                                  "; wait $!");
+    const auto coreType = helics::core::coreTypeFromString(coreTypeName);
+
+    // each federation ends the broker, which starts again 3 seconds later; a core that reaches
+    // the broker while it is still stopping fails, so try again until the broker is back
+    auto runFederation = [coreType]() {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (true) {
+            try {
+                helics::FederateInfo fedInfo(coreType);
+                fedInfo.forceNewCore = true;
+                fedInfo.coreInitString = "--timeout=4s";
+                helics::Federate fed("fed", fedInfo);
+                auto brokerName = fed.query("root", "name");
+                fed.enterExecutingMode();
+                fed.finalize();
+                return brokerName;
+            }
+            catch (const helics::HelicsException&) {
+                if (std::chrono::steady_clock::now() > deadline) {
+                    return std::string("no federation");
+                }
+            }
+            helics::CoreFactory::cleanUpCores(std::chrono::milliseconds(100));
+        }
+    };
+    EXPECT_EQ(runFederation(), "\"restart_broker\"");
+    // the second federation also needs the restarted broker to have kept its core type
+    EXPECT_EQ(runFederation(), "\"restart_broker\"");
+
+    stopProgram(pidFile, res);
+    helics::BrokerFactory::terminateAllBrokers();
+    helics::CoreFactory::terminateAllCores();
+}
+
+#    ifdef HELICS_ENABLE_ZMQ_CORE
+TEST(BrokerAppTests, autorestart_keeps_name_exe)
+{
+    autorestartKeepsName("zmq");
+}
+#    endif
+
+#    ifdef HELICS_ENABLE_TCP_CORE
+TEST(BrokerAppTests, autorestart_keeps_name_tcp_exe)
+{
+    autorestartKeepsName("tcp");
+}
+#    endif
+#endif
