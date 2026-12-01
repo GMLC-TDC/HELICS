@@ -7,6 +7,7 @@ SPDX-License-Identifier: BSD-3-Clause
 
 #include "../application_api/testFixtures.hpp"
 #include "helics/application_api.hpp"
+#include "helics/common/JsonProcessingFunctions.hpp"
 #include "helics/core/core-exceptions.hpp"
 
 #include "gtest/gtest.h"
@@ -45,6 +46,176 @@ TEST_F(error_tests, duplicate_federate_names2)
     EXPECT_THROW(helics::ValueFederate fed3(fed1->getName(), fed2->getCorePointer(), fedInfo),
                  helics::RegistrationFailure);
     broker->disconnect();
+}
+
+// the state a broker reports for one of the cores it knows, or "missing"
+static std::string reportedCoreState(helics::Broker& brk, const std::string& coreName)
+{
+    const auto reply = brk.query(brk.getIdentifier(), "current_state");
+    if (reply.starts_with('#')) {
+        return reply;
+    }
+    auto state = helics::fileops::loadJsonStr(reply);
+    for (const auto& core : state["cores"]) {
+        if (core["attributes"]["name"] == coreName) {
+            return core["state"].get<std::string>();
+        }
+    }
+    return "missing";
+}
+
+// wait until the broker reports the core in the given state, for at most ten seconds
+static bool
+    waitForCoreState(helics::Broker& brk, const std::string& coreName, const std::string& expected)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (reportedCoreState(brk, coreName) != expected) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return true;
+}
+
+// a program takes a federate name that is still in use in a running dynamic federation: the
+// federate is refused, and the core set up for it leaves the broker instead of staying registered
+static void refuseOnlyFederate(const std::string& tag, bool underSubbroker)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic");
+    brk->connect();
+    std::shared_ptr<helics::Broker> sub;
+    if (underSubbroker) {
+        sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                            "--dynamic --broker=" + brk->getIdentifier());
+        sub->connect();
+    }
+    auto& near = underSubbroker ? *sub : *brk;
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + near.getIdentifier();
+    fedInfo.coreName = "crefowner" + tag;
+    auto fed1 = std::make_shared<helics::ValueFederate>("reffed1", fedInfo);
+    fedInfo.coreName = "crefother" + tag;
+    auto fed2 = std::make_shared<helics::ValueFederate>("reffed2", fedInfo);
+    fed1->enterExecutingModeAsync();
+    fed2->enterExecutingMode();
+    fed1->enterExecutingModeComplete();
+
+    fedInfo.coreName = "crefnew" + tag;
+    EXPECT_THROW(helics::ValueFederate("reffed1", fedInfo), helics::RegistrationFailure);
+    EXPECT_TRUE(waitForCoreState(near, "crefnew" + tag, "disconnected"));
+
+    fed2->requestTimeAsync(1.0);
+    EXPECT_DOUBLE_EQ(static_cast<double>(fed1->requestTime(1.0)), 1.0);
+    EXPECT_DOUBLE_EQ(static_cast<double>(fed2->requestTimeComplete()), 1.0);
+    fed1->finalize();
+    fed2->finalize();
+    if (sub) {
+        sub->disconnect();
+    }
+    brk->disconnect();
+}
+
+TEST(refused_federate_tests, core_of_refused_federate_leaves)
+{
+    refuseOnlyFederate("root", false);
+}
+
+TEST(refused_federate_tests, core_of_refused_federate_leaves_subbroker)
+{
+    refuseOnlyFederate("sub", true);
+}
+
+// a core the program created itself stays connected when its federate is refused, and another
+// federate can register on it under a free name
+TEST(refused_federate_tests, user_core_stays_for_another_name)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "cretryowner";
+    auto fed1 = std::make_shared<helics::ValueFederate>("retryfed1", fedInfo);
+    fed1->enterExecutingMode();
+
+    auto core = helics::CoreFactory::create(CORE_TYPE_TO_TEST,
+                                            "cretrynew",
+                                            "--dynamic --broker=" + brk->getIdentifier());
+    ASSERT_TRUE(core->connect());
+    helics::FederateInfo coreFedInfo;
+    coreFedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    EXPECT_THROW(helics::ValueFederate("retryfed1", core, coreFedInfo),
+                 helics::RegistrationFailure);
+    EXPECT_TRUE(core->isConnected());
+    EXPECT_EQ(reportedCoreState(*brk, "cretrynew"), "connected");
+
+    auto fed2 = std::make_shared<helics::ValueFederate>("retryfed2", core, coreFedInfo);
+    // the refused federate must not hold up the new one; a failure ends the test with an error
+    // instead of leaving it waiting
+    auto waitFor = [](helics::Federate& fed) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!fed.isAsyncOperationCompleted() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return fed.isAsyncOperationCompleted();
+    };
+    fed2->enterExecutingModeAsync();
+    if (waitFor(*fed2)) {
+        fed2->enterExecutingModeComplete();
+        fed2->requestTimeAsync(1.0);
+        EXPECT_DOUBLE_EQ(static_cast<double>(fed1->requestTime(1.0)), 1.0);
+        if (waitFor(*fed2)) {
+            EXPECT_DOUBLE_EQ(static_cast<double>(fed2->requestTimeComplete()), 1.0);
+        } else {
+            ADD_FAILURE() << "the federate registered under another name was not granted time 1";
+        }
+    } else {
+        ADD_FAILURE() << "the federate registered under another name did not enter executing mode";
+    }
+    if (!fed2->isAsyncOperationCompleted()) {
+        core->localError(fed2->getID(), -1, "no grant");
+    }
+    try {
+        fed2->finalize();
+    }
+    catch (const helics::HelicsException&) {
+        ADD_FAILURE() << "the federate registered under another name ended with an error";
+    }
+    fed1->finalize();
+    core->disconnect();
+    brk->disconnect();
+}
+
+// a federate that is refused on a named core it found, rather than made, leaves that core connected
+TEST(refused_federate_tests, found_core_stays)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "cfoundowner";
+    auto fed1 = std::make_shared<helics::ValueFederate>("foundfed1", fedInfo);
+    fed1->enterExecutingMode();
+
+    auto core = helics::CoreFactory::create(CORE_TYPE_TO_TEST,
+                                            "cfoundnew",
+                                            "--dynamic --broker=" + brk->getIdentifier());
+    ASSERT_TRUE(core->connect());
+    fedInfo.coreName = "cfoundnew";
+    EXPECT_THROW(helics::ValueFederate("foundfed1", fedInfo), helics::RegistrationFailure);
+    EXPECT_TRUE(core->isConnected());
+    EXPECT_EQ(reportedCoreState(*brk, "cfoundnew"), "connected");
+
+    EXPECT_DOUBLE_EQ(static_cast<double>(fed1->requestTime(1.0)), 1.0);
+    fed1->finalize();
+    core->disconnect();
+    brk->disconnect();
 }
 
 TEST_F(error_tests, already_init_broker)

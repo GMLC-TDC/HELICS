@@ -588,9 +588,9 @@ bool CommonCore::allInitReady() const
             return false;
         }
     }
-    // all federates must be requesting init
+    // all federates must be requesting init, apart from those that were refused
     return std::all_of(loopFederates.begin(), loopFederates.end(), [](const auto& fed) {
-        return fed->init_transmitted.load();
+        return fed.state == OperatingState::DISCONNECTED || fed->init_transmitted.load();
     });
 }
 
@@ -3345,6 +3345,12 @@ void CommonCore::processPriorityCommand(ActionMessage&& command)
                         fmt::format("broker responded with error for registration of {}::{}\n",
                                     command.name(),
                                     commandErrorString(command.messageID)));
+                    // a refused federate takes no further part, so it must not hold up the
+                    // initialization of another federate registered on this core later
+                    auto lfed = loopFederates.find(command.name());
+                    if (lfed != loopFederates.end()) {
+                        lfed->state = OperatingState::DISCONNECTED;
+                    }
                 } else {
                     if (checkActionFlag(command, reset_init_flag) &&
                         !fed->global_id.load().isValid()) {
