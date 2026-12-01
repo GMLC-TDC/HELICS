@@ -18,8 +18,16 @@ SPDX-License-Identifier: BSD-3-Clause
 /** these test cases test out the value converters
  */
 #include "../application_api/testFixtures.hpp"
+#include "helics/common/JsonProcessingFunctions.hpp"
+#include "helics/core/ActionMessage.hpp"
+#include "helics/core/CoreBroker.hpp"
 #include "helics/helics-config.h"
 #include "helics/helics.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <utility>
 
 struct dynFed: public FederateTestFixture, public ::testing::Test {};
 
@@ -278,4 +286,308 @@ TEST_F(dynFed, observer_subscriber_value_with_buffer)
 
     vFed1->finalize();
     vFed2->finalize();
+}
+
+// the state and id a broker reports for a federate
+static std::pair<std::string, int> brokerFedInfo(helics::Broker& broker, std::string_view name)
+{
+    auto state =
+        helics::fileops::loadJsonStr(broker.query(broker.getIdentifier(), "current_state"));
+    for (const auto& fed : state["federates"]) {
+        if (fed["attributes"]["name"].get<std::string>() == name) {
+            return {fed["state"].get<std::string>(), fed["attributes"]["id"].get<int>()};
+        }
+    }
+    return {std::string{}, -1};
+}
+
+// the state and id a broker reports for a core
+static std::pair<std::string, int> brokerCoreInfo(helics::Broker& broker, std::string_view name)
+{
+    auto state =
+        helics::fileops::loadJsonStr(broker.query(broker.getIdentifier(), "current_state"));
+    for (const auto& core : state["cores"]) {
+        if (core["attributes"]["name"].get<std::string>() == name) {
+            return {core["state"].get<std::string>(), core["attributes"]["id"].get<int>()};
+        }
+    }
+    return {std::string{}, -1};
+}
+
+// wait until a condition holds, for at most the given time; returns whether it held
+template<typename Condition>
+static bool waitForCondition(Condition condition,
+                             std::chrono::milliseconds timeout = std::chrono::milliseconds(2000))
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return true;
+}
+
+// counts the trace lines of a broker that contain one string and end with another; the broker
+// may still call the callback after the counter is gone, so the callback holds what it counts
+class TraceCounter {
+  public:
+    TraceCounter(helics::Broker& broker, std::string part, std::string suffix):
+        mBroker(broker), mState(std::make_shared<State>())
+    {
+        mBroker.setLoggingCallback(
+            [state = mState, part = std::move(part), suffix = std::move(suffix)](
+                int /*level*/, std::string_view /*source*/, std::string_view message) {
+                ++state->lines;
+                if (message.find(part) != std::string_view::npos && message.ends_with(suffix)) {
+                    ++state->count;
+                }
+            });
+        mBroker.setLoggingLevel(HELICS_LOG_LEVEL_TRACE);
+        // the level is set through the broker's queue; a query traced after it shows it is on
+        for (int ii = 0; ii < 100 && mState->lines.load() == 0; ++ii) {
+            mBroker.query(mBroker.getIdentifier(), "current_state");
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    ~TraceCounter()
+    {
+        mBroker.setLoggingLevel(HELICS_LOG_LEVEL_WARNING);
+        mBroker.setLoggingCallback({});
+    }
+    TraceCounter(const TraceCounter&) = delete;
+    TraceCounter& operator=(const TraceCounter&) = delete;
+    int count() const { return mState->count.load(); }
+
+  private:
+    struct State {
+        std::atomic<int> count{0};
+        std::atomic<int> lines{0};
+    };
+    helics::Broker& mBroker;
+    std::shared_ptr<State> mState;
+};
+
+// a reentrant federate leaves from under a subbroker and takes its core with it; a value, a query
+// reply or a command still addressed to it, or a ping to its core, must not travel between the
+// subbroker and the root
+TEST(dynamic_federation, gone_federate_under_subbroker_no_route_loop)
+{
+    auto brk = helics::BrokerFactory::create(helics::CoreType::TEST, "--dynamic -f 3");
+    brk->connect();
+    auto sub = helics::BrokerFactory::create(helics::CoreType::TEST,
+                                             "--dynamic --broker=" + brk->getIdentifier());
+    sub->connect();
+
+    helics::FederateInfo fedInfo(helics::CoreType::TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "loop_c1";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
+
+    // a federate on its own core that keeps the subbroker up
+    fedInfo.coreInitString = "--broker=" + sub->getIdentifier();
+    fedInfo.coreName = "loop_c2";
+    auto FedX = std::make_shared<helics::ValueFederate>("fedx", fedInfo);
+
+    fedInfo.coreName = "loop_c3";
+    fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
+    auto Fed2 = std::make_shared<helics::ValueFederate>("fed2", fedInfo);
+
+    auto& pub1 = Fed1->registerGlobalPublication<double>("pub1");
+    Fed2->registerSubscription("pub1");
+    Fed2->registerGlobalPublication<double>("pub2");
+
+    Fed1->enterExecutingModeAsync();
+    FedX->enterExecutingModeAsync();
+    Fed2->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+    FedX->enterExecutingModeComplete();
+    Fed2->finalize();
+
+    ASSERT_TRUE(
+        waitForCondition([&sub]() { return brokerFedInfo(*sub, "fed2").first == "disconnected"; }));
+    const int fed2Id = brokerFedInfo(*brk, "fed2").second;
+    ASSERT_GT(fed2Id, 0);
+    const int fed1Id = brokerFedInfo(*brk, "fed1").second;
+    auto root = std::dynamic_pointer_cast<helics::CoreBroker>(brk);
+    ASSERT_TRUE(root);
+
+    {
+        const std::string toFed2 = " to " + std::to_string(fed2Id);
+        TraceCounter atRoot(*brk, "|| cmd:", toFed2);
+        TraceCounter atSub(*sub, "|| cmd:", toFed2);
+        // a value from fed1 that was still on its way to fed2
+        helics::ActionMessage late(helics::CMD_PUB);
+        late.source_id = helics::GlobalFederateId(fed1Id);
+        late.source_handle = pub1.getHandle();
+        late.dest_id = helics::GlobalFederateId(fed2Id);
+        late.dest_handle = helics::InterfaceHandle(0);
+        late.payload = std::string_view("late");
+        root->addActionMessage(late);
+        EXPECT_TRUE(waitForCondition([&atRoot]() { return atRoot.count() >= 1; }));
+        // a fixed window: a message going round would show up again within it
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        // each broker sees it at most once
+        EXPECT_LE(atRoot.count(), 1);
+        EXPECT_LE(atSub.count(), 1);
+    }
+
+    // priority commands take another path through the broker
+    for (auto action : {helics::CMD_QUERY_REPLY, helics::CMD_SEND_COMMAND}) {
+        helics::ActionMessage late(action);
+        late.source_id = helics::GlobalFederateId(fed1Id);
+        late.dest_id = helics::GlobalFederateId(fed2Id);
+        late.payload = std::string_view("late");
+        const std::string line = "|| priority_cmd:" + helics::prettyPrintString(late);
+        const std::string fromFed1 = " from " + std::to_string(fed1Id);
+        TraceCounter atRoot(*brk, line, fromFed1);
+        TraceCounter atSub(*sub, line, fromFed1);
+        root->addActionMessage(late);
+        EXPECT_TRUE(waitForCondition([&atRoot]() { return atRoot.count() >= 1; })) << line;
+        // a fixed window: a message going round would show up again within it
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        EXPECT_LE(atRoot.count(), 1) << line;
+        EXPECT_LE(atSub.count(), 1) << line;
+    }
+
+    // a ping from the root to the core that left with fed2
+    ASSERT_TRUE(waitForCondition(
+        [&sub]() { return brokerCoreInfo(*sub, "loop_c3").first == "disconnected"; }));
+    const int coreId = brokerCoreInfo(*brk, "loop_c3").second;
+    ASSERT_GT(coreId, 0);
+    {
+        const std::string toCore = " to " + std::to_string(coreId);
+        TraceCounter atRoot(*brk, "|| cmd:ping", toCore);
+        TraceCounter atSub(*sub, "|| cmd:ping", toCore);
+        helics::ActionMessage ping(helics::CMD_PING);
+        ping.source_id = helics::gRootBrokerID;
+        ping.dest_id = helics::GlobalFederateId(coreId);
+        root->addActionMessage(ping);
+        EXPECT_TRUE(waitForCondition([&atRoot]() { return atRoot.count() >= 1; }));
+        // a fixed window: a ping going round would show up again within it
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        EXPECT_LE(atRoot.count(), 1);
+        EXPECT_LE(atSub.count(), 1);
+    }
+
+    pub1.publish(19.45);
+    EXPECT_EQ(Fed1->requestTime(1.0), 1.0);
+    FedX->finalize();
+    Fed1->finalize();
+    sub->waitForDisconnect(std::chrono::milliseconds(500));
+    brk->waitForDisconnect(std::chrono::milliseconds(500));
+}
+
+// a subbroker without the drop for gone destinations sends a ping for a core it no longer has
+// back up to the root; the root routes a ping of its own at most once and drops one that comes back
+// a second time (with such a subbroker the two would pass it between them)
+TEST(dynamic_federation, own_ping_coming_back_is_dropped)
+{
+    auto brk = helics::BrokerFactory::create(helics::CoreType::TEST, "--dynamic -f 1");
+    brk->connect();
+    auto sub = helics::BrokerFactory::create(helics::CoreType::TEST,
+                                             "--dynamic --broker=" + brk->getIdentifier());
+    sub->connect();
+    helics::FederateInfo fedInfo(helics::CoreType::TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + sub->getIdentifier();
+    fedInfo.coreName = "ownping_c1";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
+    Fed1->enterExecutingMode();
+    const int coreId = brokerCoreInfo(*brk, "ownping_c1").second;
+    ASSERT_GT(coreId, 0);
+    auto root = std::dynamic_pointer_cast<helics::CoreBroker>(brk);
+    ASSERT_TRUE(root);
+    {
+        TraceCounter atSub(*sub, "|| cmd:ping", " to " + std::to_string(coreId));
+        TraceCounter atRoot(*brk, "|| cmd:ping", " to " + std::to_string(coreId));
+        helics::ActionMessage ping(helics::CMD_PING);
+        ping.source_id = helics::gRootBrokerID;
+        ping.dest_id = helics::GlobalFederateId(coreId);
+        // the first one is routed on as usual, so the core still gets it
+        root->addActionMessage(ping);
+        EXPECT_TRUE(waitForCondition([&atSub]() { return atSub.count() >= 1; }));
+        // one the root has routed before comes back
+        ping.counter = 1;
+        root->addActionMessage(ping);
+        EXPECT_TRUE(waitForCondition([&atRoot]() { return atRoot.count() >= 2; }));
+        // a fixed window: a ping sent down would show up at the subbroker within it
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        EXPECT_EQ(atSub.count(), 1);
+    }
+    EXPECT_EQ(Fed1->requestTime(1.0), 1.0);
+    Fed1->finalize();
+    sub->waitForDisconnect(std::chrono::milliseconds(500));
+    brk->waitForDisconnect(std::chrono::milliseconds(500));
+}
+
+// a reentrant federate that left from under a subbroker, and that the root has marked
+// disconnected, still gets data both ways after it rejoins through the root
+TEST(dynamic_federation, gone_federate_under_subbroker_rejoins)
+{
+    auto brk = helics::BrokerFactory::create(helics::CoreType::TEST, "--dynamic -f 2");
+    brk->connect();
+    auto sub = helics::BrokerFactory::create(helics::CoreType::TEST,
+                                             "--dynamic --broker=" + brk->getIdentifier());
+    sub->connect();
+
+    helics::FederateInfo fedInfo(helics::CoreType::TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "back_c1";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
+
+    // fed2 shares its core with fedx, so it leaves as a federate, not with its core
+    fedInfo.coreInitString = "--broker=" + sub->getIdentifier();
+    fedInfo.coreName = "back_c2";
+    auto FedX = std::make_shared<helics::ValueFederate>("fedx", fedInfo);
+    fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
+    auto Fed2 = std::make_shared<helics::ValueFederate>("fed2", fedInfo);
+
+    auto& pub1 = Fed1->registerGlobalPublication<double>("pub1");
+    Fed1->setFlagOption(HELICS_HANDLE_OPTION_RECONNECTABLE);
+    auto& in2 = Fed1->registerSubscription("pub2");
+    Fed2->registerSubscription("pub1");
+    Fed2->registerGlobalPublication<double>("pub2");
+
+    Fed1->enterExecutingModeAsync();
+    FedX->enterExecutingModeAsync();
+    Fed2->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+    FedX->enterExecutingModeComplete();
+    Fed2->finalize();
+
+    ASSERT_TRUE(
+        waitForCondition([&brk]() { return brokerFedInfo(*brk, "fed2").first == "disconnected"; }));
+    pub1.publish(1.5);
+    EXPECT_EQ(Fed1->requestTime(1.0), 1.0);
+
+    helics::FederateInfo fedInfo2(helics::CoreType::TEST);
+    fedInfo2.loadInfoFromArgs("--reentrant --force_new_core --dynamic --period=1.0s --broker=" +
+                              brk->getIdentifier());
+    helics::ValueFederate Fed2Redo("fed2", fedInfo2);
+    auto& in1redo = Fed2Redo.registerSubscription("pub1");
+    auto& pub2redo = Fed2Redo.registerGlobalPublication<double>("pub2");
+    EXPECT_NO_THROW(Fed2Redo.enterExecutingMode());
+    Fed2Redo.query("root", "global_flush");
+
+    pub2redo.publish(-19.45);
+    Fed2Redo.requestTimeAsync(2.0);
+    EXPECT_EQ(Fed1->requestTime(2.0), 2.0);
+    EXPECT_EQ(Fed2Redo.requestTimeComplete(), 2.0);
+    EXPECT_DOUBLE_EQ(in2.getDouble(), -19.45);
+
+    pub1.publish(19.45);
+    Fed2Redo.requestTimeAsync(3.0);
+    EXPECT_EQ(Fed1->requestTime(3.0), 3.0);
+    EXPECT_EQ(Fed2Redo.requestTimeComplete(), 3.0);
+    EXPECT_DOUBLE_EQ(in1redo.getDouble(), 19.45);
+
+    Fed2Redo.finalize();
+    FedX->finalize();
+    Fed1->finalize();
+    sub->waitForDisconnect(std::chrono::milliseconds(500));
+    brk->waitForDisconnect(std::chrono::milliseconds(500));
 }
