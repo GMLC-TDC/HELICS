@@ -634,7 +634,7 @@ void ZmqComms::queue_tx_function()
             auto rt_find = routes.find(rid);
             if (rt_find != routes.end()) {
                 rt_find->second.send(zmq::const_buffer(buffer.data(), buffer.size()));
-            } else if (failedRoutes.count(rid) != 0) {
+            } else if (failedRoutes.contains(rid)) {
                 if (!isIgnoreableCommand(cmd)) {
                     logWarning(std::string("route could not be connected, dropping message ") +
                                prettyPrintString(cmd));

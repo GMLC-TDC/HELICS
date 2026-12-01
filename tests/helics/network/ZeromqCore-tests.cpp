@@ -427,10 +427,10 @@ TEST(ZMQCore, zmqComm_failed_route_not_sent_to_parent)
     comm.setPortNumber(23407);
 
     comm.setCallback([](const helics::ActionMessage& /*m*/) {});
-    comm2.setCallback([&acks, &marker](const helics::ActionMessage& m) {
-        if (m.action() == helics::CMD_TICK) {
+    comm2.setCallback([&acks, &marker](const helics::ActionMessage& msg) {
+        if (msg.action() == helics::CMD_TICK) {
             marker = true;
-        } else if (m.action() == helics::CMD_ACK) {
+        } else if (msg.action() == helics::CMD_ACK) {
             ++acks;
         }
     });
