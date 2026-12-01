@@ -1247,14 +1247,12 @@ void CoreBroker::processCommand(ActionMessage&& command)
                         "disconnecting from check connections");
             break;
         case CMD_CONNECTION_ERROR: {
-            bool fromOlderBroker{false};
             if (isRootc && command.dest_id == parent_broker_id) {
                 // a subbroker without the decision below passes a loss it found, or one the root
                 // asked it about, up this way; it does not know the federates are reentrant, so
                 // the root takes it as an error as it did before
                 command.dest_id = global_broker_id_local;
                 setActionFlag(command, error_flag);
-                fromOlderBroker = true;
             }
             // if anyone else as has terminated assume they finalized and the connection was
             // lost
@@ -3725,12 +3723,9 @@ bool CoreBroker::isCoreWithoutFederates(const BasicBrokerInfo* brk) const
     if (brk == nullptr || !brk->_core || getBrokerState() != BrokerState::OPERATING) {
         return false;
     }
-    for (const auto& fed : mFederates) {
-        if (fed.parent == brk->global_id && fed.state < ConnectionState::ERROR_STATE) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::none_of(mFederates, [&brk](const auto& fed) {
+        return fed.parent == brk->global_id && fed.state < ConnectionState::ERROR_STATE;
+    });
 }
 
 std::vector<GlobalBrokerId> CoreBroker::brokerAndBelow(GlobalBrokerId brkid) const
