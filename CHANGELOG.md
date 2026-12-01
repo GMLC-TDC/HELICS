@@ -37,6 +37,7 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed messages for a core that had left a subbroker, such as a reply still on its way to it, circling between the subbroker and the root.
 - Fixed a federate under a subbroker not failing when the subbroker found a registration error in it, such as a duplicate publication between two federates under that subbroker. The federate entered initializing mode with no error and its interface was missing from the federation. A federate now takes a registration error sent to it by any broker as its own; other errors from brokers other than the root or its parent are handled as before.
 - Fixed a federate that joins a running dynamic federation through a subbroker started after the federation entered executing mode never returning from `enterExecutingMode`. The subbroker now takes the dynamic join grant addressed to it as its own.
+- Fixed an error that the root broker addressed to one federate under a subbroker, such as a duplicate publication found at the root, putting the subbroker and every other federate under it in an error state. The subbroker now routes such an error on to the federate, as a core connected directly to the root does. A subbroker with `--terminate_on_error` still escalates it.
 
 ## [3.7.1][] - 2026-11-22
 
