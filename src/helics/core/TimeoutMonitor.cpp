@@ -49,6 +49,8 @@ void TimeoutMonitor::tick(CommonCore* core)
             core->transmit(parent_route_id, png);
             parentConnection.lastPing = std::chrono::steady_clock::now();
             parentConnection.waitingForPingReply = true;
+            // check the reply on every tick, also while traffic flows
+            core->setTickForwarding(BrokerBase::TickForwardingReasons::PING_RESPONSE, true);
         }
         //}
     } else if ((core->isConnected()) &&
@@ -120,6 +122,8 @@ void TimeoutMonitor::tick(CoreBroker* brk)
                 cerror.dest_id = brk->global_broker_id_local;
                 cerror.source_id = conn.connection;
                 brk->addActionMessage(cerror);
+                // report it once so the next ping round can check the other connections
+                conn.waitingForPingReply = false;
             } else {  // ping again
                 ActionMessage png(CMD_PING);
                 png.source_id = brk->global_broker_id_local;
