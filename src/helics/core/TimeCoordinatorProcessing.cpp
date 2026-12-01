@@ -9,6 +9,7 @@ SPDX-License-Identifier: BSD-3-Clause
 
 #include "TimeCoordinator.hpp"
 #include "flagOperations.hpp"
+#include "helics_definitions.hpp"
 
 #include <thread>
 #include <tuple>
@@ -275,8 +276,10 @@ std::tuple<FederateStates, MessageProcessingResult, bool>
         case CMD_ERROR:
         case CMD_LOCAL_ERROR:
         case CMD_GLOBAL_ERROR:
+            // a registration error found in a subbroker comes with the subbroker's id
             if (cmd.action() == CMD_GLOBAL_ERROR || cmd.source_id == localID ||
                 cmd.source_id == parent_broker_id || cmd.source_id == gRootBrokerID ||
+                (cmd.source_id.isBroker() && cmd.messageID == defs::Errors::REGISTRATION_FAILURE) ||
                 cmd.dest_id != localID) {
                 if ((state != FederateStates::FINISHED) && (state != FederateStates::TERMINATING)) {
                     if (cmd.action() != CMD_GLOBAL_ERROR) {
