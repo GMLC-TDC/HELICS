@@ -35,6 +35,7 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed a reentrant federate whose process died and that starts again on a new core before the broker noticed the old core is gone: the rejoin failed with "Duplicate Publication names", and the later loss of the old core errored the federation. The broker now holds such a registration and pings the old core; it registers the federate once the old core is found lost (within one timeout period) or its old instance has disconnected, and refuses it as a duplicate name if the old core answers.
 - Fixed a late disconnect of a reentrant federate's earlier registration marking its new registration disconnected at the root. The root numbers each registration of a federate, sends the number in the federate acknowledgement (`CMD_FED_ACK`), and ignores a `CMD_DISCONNECT_FED` that carries the number of an earlier one; older peers send 0, which is handled as before.
 - Fixed messages for a core that had left a subbroker, such as a reply still on its way to it, circling between the subbroker and the root.
+- Fixed a federate under a subbroker not failing when the subbroker found a registration error in it, such as a duplicate publication between two federates under that subbroker. The federate entered initializing mode with no error and its interface was missing from the federation. A federate now takes a registration error sent to it by any broker as its own; other errors from brokers other than the root or its parent are handled as before.
 
 ## [3.7.1][] - 2026-11-22
 
