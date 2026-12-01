@@ -282,6 +282,7 @@ TEST(broker_timeout, core_fail_timeout_with_traffic)
         }
         catch (const helics::HelicsException&) {
             // the federation errors once the lost core is detected
+            stop = true;
         }
     };
     std::thread traffic1(traffic, Fed1.get(), &pub1);
