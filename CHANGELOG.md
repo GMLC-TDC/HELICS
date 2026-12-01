@@ -24,6 +24,7 @@ Everything within a major version number should be code compatible (with the exc
 - Callback federates now honor the `stop_time` configured at creation.
 - Fixed an intermittent broker crash when an endpoint registered after a filter targeting it had closed. Closing an interface now clears its pending and reconnectable target requests.
 - Fixed data races when a federate is queried from a thread other than the one running it. The `subscriptions` query released the federate's processing lock while the federate could still be using it, and federate interface queries such as `inputs` and `publications` read the core's internal handle table from outside the core thread.
+- Fixed a federate under a subbroker not failing when the subbroker found a registration error in it, such as a duplicate publication between two federates under that subbroker. The federate entered initializing mode with no error and its interface was missing from the federation. A federate now takes a registration error sent to it by any broker as its own; other errors from brokers other than the root or its parent are handled as before.
 
 ## [3.7.1][] - 2026-11-22
 
