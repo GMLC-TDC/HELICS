@@ -2930,34 +2930,49 @@ static std::string brokerState(helics::Broker& root, std::string_view name)
 
 // a subbroker that lost its parent is started again under the same name, as helics_broker
 // --autorestart does; the root dropped the first one and takes the new one in its place, so the
-// federate under it can come back
-TEST(broker_timeout, restarted_subbroker_registers_again_under_its_name)
+// federate under it can come back. The subbroker starts with subFeds federates, each on its own
+// core, and its minimum federate count set to that; only fed1 comes back
+static void restartSubbroker(const std::string& tag, int subFeds)
 {
     auto brk = helics::BrokerFactory::create(
         CORE_TYPE_TO_TEST,
-        "--dynamic --disconnect_on_lost_connection --timeout=1s --tick=200ms -f 2");
+        "--dynamic --disconnect_on_lost_connection --timeout=1s --tick=200ms -f " +
+            std::to_string(subFeds + 1));
     brk->connect();
     const std::string subArgs =
-        "--dynamic --disconnect_on_lost_connection --timeout=1s --tick=200ms --name=againsub "
-        "--broker=" +
-        brk->getIdentifier();
+        "--dynamic --disconnect_on_lost_connection --timeout=1s --tick=200ms --name=againsub" +
+        tag + " --broker=" + brk->getIdentifier() + " -f " + std::to_string(subFeds);
     auto sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, subArgs);
     sub->connect();
 
     helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
     fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
     // a federate on the root keeps the federation going
-    fedInfo.coreName = "againcore0";
+    fedInfo.coreName = "againcore0" + tag;
     fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
     auto Fed0 = std::make_shared<helics::ValueFederate>("fed0", fedInfo);
-    fedInfo.coreName = "againcore1";
-    fedInfo.coreInitString = "--broker=againsub";
+    fedInfo.coreName = "againcore1" + tag;
+    fedInfo.coreInitString = "--broker=againsub" + tag;
     fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
     auto Fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
     Fed1->registerGlobalPublication<double>("pub1");
+    fedInfo.setFlagOption(HELICS_FLAG_REENTRANT, false);
+    std::vector<std::shared_ptr<helics::ValueFederate>> others;
+    for (int ii = 1; ii < subFeds; ++ii) {
+        fedInfo.coreName = "againcorex" + std::to_string(ii) + tag;
+        others.push_back(
+            std::make_shared<helics::ValueFederate>("fedx" + std::to_string(ii), fedInfo));
+    }
+    fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
     Fed0->enterExecutingModeAsync();
+    for (auto& other : others) {
+        other->enterExecutingModeAsync();
+    }
     Fed1->enterExecutingMode();
     Fed0->enterExecutingModeComplete();
+    for (auto& other : others) {
+        other->enterExecutingModeComplete();
+    }
 
     // the link between the subbroker and the root is cut
     auto tsub = std::dynamic_pointer_cast<helics::testcore::TestBroker>(sub);
@@ -2966,21 +2981,26 @@ TEST(broker_timeout, restarted_subbroker_registers_again_under_its_name)
     tsub.reset();
     ASSERT_TRUE(sub->waitForDisconnect(std::chrono::milliseconds(8000)));
     ASSERT_TRUE(
-        waitForCondition([&brk]() { return brokerState(*brk, "againsub") == "disconnected"; },
+        waitForCondition([&brk,
+                          &tag]() { return brokerState(*brk, "againsub" + tag) == "disconnected"; },
                          std::chrono::milliseconds(8000)));
     Fed1->getCorePointer()->disconnect();
     Fed1.reset();
+    for (auto& other : others) {
+        other->getCorePointer()->disconnect();
+    }
+    others.clear();
     sub.reset();
     helics::BrokerFactory::cleanUpBrokers(std::chrono::milliseconds(500));
 
     auto sub2 = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, subArgs);
     ASSERT_TRUE(sub2->connect());
-    fedInfo.coreName = "againcore2";
+    fedInfo.coreName = "againcore2" + tag;
     auto Fed1Again = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
     Fed1Again->registerGlobalPublication<double>("pub1");
     Fed1Again->enterExecutingModeAsync();
     EXPECT_TRUE(asyncDone(*Fed1Again));
-    EXPECT_NE(brokerState(*brk, "againsub"), "disconnected");
+    EXPECT_NE(brokerState(*brk, "againsub" + tag), "disconnected");
     if (Fed1Again->isAsyncOperationCompleted()) {
         Fed1Again->enterExecutingModeComplete();
         Fed0->requestTimeAsync(1.0);
@@ -2993,4 +3013,17 @@ TEST(broker_timeout, restarted_subbroker_registers_again_under_its_name)
     Fed0->finalize();
     sub2->disconnect();
     brk->disconnect();
+}
+
+TEST(broker_timeout, restarted_subbroker_registers_again_under_its_name)
+{
+    restartSubbroker("name", 1);
+}
+
+// the restarted subbroker joins a federation that is already executing: the minimum federate
+// count it was started with, for the start of the federation, must not hold back the one
+// federate that comes back
+TEST(broker_timeout, restarted_subbroker_lets_federates_in_below_its_minimum)
+{
+    restartSubbroker("min", 3);
 }
