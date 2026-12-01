@@ -16,6 +16,7 @@ SPDX-License-Identifier: BSD-3-Clause
  */
 #include "helics/application_api.hpp"
 #include "helics/core/ActionMessage.hpp"
+#include "helics/core/CommonCore.hpp"
 #include "helics/core/CoreBroker.hpp"
 #include "helics/network/test/TestComms.h"
 #include "helics/network/test/TestCore.h"
@@ -61,6 +62,21 @@ static bool waitForCondition(Condition condition,
         std::this_thread::sleep_for(poll);
     }
     return true;
+}
+
+// wait until a counter has not changed for 100 ms, for at most the given time
+static bool waitForCountToSettle(const std::atomic<int>& count, std::chrono::milliseconds timeout)
+{
+    int last{-1};
+    return waitForCondition(
+        [&count, &last]() {
+            const int now = count.load();
+            const bool settled = (now == last);
+            last = now;
+            return settled;
+        },
+        timeout,
+        std::chrono::milliseconds(100));
 }
 
 // counts the trace lines of a broker or core that contain a given string
@@ -1217,6 +1233,165 @@ TEST(broker_timeout, first_federate_registered_late)
 TEST(broker_timeout, first_federate_registered_late_after_leave)
 {
     registerFirstFederateLate("left", true);
+}
+
+// counts the commands a broker handles that are addressed to one core
+static std::shared_ptr<std::atomic<int>> countCommandsTo(helics::Broker& broker,
+                                                         helics::GlobalBrokerId coreId)
+{
+    auto count = std::make_shared<std::atomic<int>>(0);
+    const std::string ending = " to " + std::to_string(coreId.baseValue());
+    broker.setLoggingCallback(
+        [count, ending](int /*level*/, std::string_view /*source*/, std::string_view message) {
+            if (message.starts_with("|| cmd:") && message.ends_with(ending)) {
+                ++(*count);
+            }
+        });
+    broker.setLoggingLevel(HELICS_LOG_LEVEL_TRACE);
+    return count;
+}
+
+// a core under a subbroker stops sending for longer than the timeout and then carries on. The
+// subbroker has closed its route by then, so what is still sent to the core must be dropped
+// instead of going to the root, which would send it back
+TEST(broker_timeout, lost_core_resumes_under_subbroker)
+{
+    auto brk =
+        helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                      "--timeout=1s --tick=200ms --disconnect_on_lost_connection");
+    brk->connect();
+    auto sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--broker=" + brk->getIdentifier());
+    sub->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "cresumeroot";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+
+    fedInfo.coreInitString = "--broker=" + sub->getIdentifier();
+    fedInfo.coreName = "cresumeother";
+    auto Fed3 = std::make_shared<helics::ValueFederate>("test3", fedInfo);
+    fedInfo.coreName = "cresumelost";
+    auto Fed2 = std::make_shared<helics::ValueFederate>("test2", fedInfo);
+
+    Fed2->registerGlobalPublication<double>("presume2");
+    Fed1->registerSubscription("presume2");
+    Fed3->registerSubscription("presume2");
+
+    Fed1->enterExecutingModeAsync();
+    Fed3->enterExecutingModeAsync();
+    Fed2->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+    Fed3->enterExecutingModeComplete();
+
+    auto core = Fed2->getCorePointer();
+    auto tcr = std::dynamic_pointer_cast<helics::testcore::TestCore>(core);
+    ASSERT_TRUE(tcr);
+    auto toCore = countCommandsTo(*sub, tcr->getGlobalId());
+    // the core still receives but nothing it sends gets out
+    tcr->getCommsObjectPointer()->pauseComms();
+
+    for (int step = 1; step <= 3; ++step) {
+        Fed3->requestTimeAsync(step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed1->requestTime(step)), step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed3->requestTimeComplete()), step);
+    }
+    EXPECT_EQ(coreState(*brk, "cresumelost"), "disconnected");
+    EXPECT_EQ(coreState(*sub, "cresumelost"), "disconnected");
+
+    // what the core held back goes out now, and it leaves; the subbroker acknowledges that
+    tcr->getCommsObjectPointer()->pauseComms(false);
+    core->disconnect();
+    tcr.reset();
+    // wait until what the core held back has been handled
+    EXPECT_TRUE(waitForCountToSettle(*toCore, std::chrono::milliseconds(3000)));
+    const int afterResume = toCore->load();
+    for (int step = 4; step <= 6; ++step) {
+        Fed3->requestTimeAsync(step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed1->requestTime(step)), step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed3->requestTimeComplete()), step);
+    }
+    // a fixed window: a message going round between the brokers would keep the count rising
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    // a handful of commands may be addressed to it; a message going round between the two
+    // brokers shows as thousands and never stops
+    EXPECT_LT(afterResume, 50);
+    EXPECT_EQ(toCore->load(), afterResume);
+    EXPECT_TRUE(brk->isConnected());
+    EXPECT_TRUE(sub->isConnected());
+
+    sub->setLoggingLevel(HELICS_LOG_LEVEL_WARNING);
+    Fed1->finalize();
+    Fed3->finalize();
+    sub->disconnect();
+    brk->disconnect();
+}
+
+// a core under a subbroker leaves cleanly while a message for it is still on its way
+TEST(broker_timeout, late_message_for_core_that_left_subbroker)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "");
+    brk->connect();
+    auto sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--broker=" + brk->getIdentifier());
+    sub->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "clateroot";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+
+    fedInfo.coreInitString = "--broker=" + sub->getIdentifier();
+    fedInfo.coreName = "clateother";
+    auto Fed3 = std::make_shared<helics::ValueFederate>("test3", fedInfo);
+    fedInfo.coreName = "clateleft";
+    auto Fed2 = std::make_shared<helics::ValueFederate>("test2", fedInfo);
+
+    Fed1->enterExecutingModeAsync();
+    Fed3->enterExecutingModeAsync();
+    Fed2->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+    Fed3->enterExecutingModeComplete();
+
+    auto tcr = std::dynamic_pointer_cast<helics::CommonCore>(Fed2->getCorePointer());
+    ASSERT_TRUE(tcr);
+    const auto coreId = tcr->getGlobalId();
+    tcr.reset();
+    auto toCore = countCommandsTo(*sub, coreId);
+
+    Fed2->finalize();
+    Fed2.reset();
+    EXPECT_TRUE(
+        waitForCondition([&sub]() { return coreState(*sub, "clateleft") == "disconnected"; },
+                         std::chrono::milliseconds(2000)));
+
+    // the root answers a ping the core sent just before it left
+    auto root = std::dynamic_pointer_cast<helics::CoreBroker>(brk);
+    ASSERT_TRUE(root);
+    helics::ActionMessage late(helics::CMD_PING_REPLY);
+    late.source_id = root->getGlobalId();
+    late.dest_id = coreId;
+    const int before = toCore->load();
+    root->addActionMessage(late);
+
+    for (int step = 1; step <= 3; ++step) {
+        Fed3->requestTimeAsync(step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed1->requestTime(step)), step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed3->requestTimeComplete()), step);
+    }
+    EXPECT_TRUE(waitForCondition([&toCore, before]() { return toCore->load() > before; },
+                                 std::chrono::milliseconds(2000)));
+    // a fixed window: a message going round would be counted again within it
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    // the subbroker sees it once and drops it
+    EXPECT_EQ(toCore->load() - before, 1);
+
+    sub->setLoggingLevel(HELICS_LOG_LEVEL_WARNING);
+    Fed1->finalize();
+    Fed3->finalize();
+    sub->disconnect();
+    brk->disconnect();
 }
 
 #ifdef HELICS_ENABLE_ZMQ_CORE

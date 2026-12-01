@@ -181,6 +181,14 @@ bool CoreBroker::dropForDisconnectedDestination(const ActionMessage& command)
         if (brk == nullptr || brk->state != ConnectionState::DISCONNECTED) {
             return false;
         }
+    } else if (!isRootc && command.dest_id.isBroker() &&
+               command.dest_id != global_broker_id_local) {
+        // a core or broker that was connected to this broker and has left: its route is closed
+        const auto* brk = getBrokerById(GlobalBrokerId(command.dest_id));
+        if (brk == nullptr || brk->parent != global_broker_id_local ||
+            brk->state != ConnectionState::DISCONNECTED) {
+            return false;
+        }
     } else {
         return false;
     }

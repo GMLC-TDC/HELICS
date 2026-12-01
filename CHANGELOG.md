@@ -34,6 +34,7 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed a broker with steady traffic, for example realtime federates granting every period, never running its ping and timeout checks, so a core that was killed was never detected, and a root broker that had lost one connection no longer checking the others. Brokers now start a connection check once per timeout period while busy; cores are unchanged.
 - Fixed a reentrant federate whose process died and that starts again on a new core before the broker noticed the old core is gone: the rejoin failed with "Duplicate Publication names", and the later loss of the old core errored the federation. The broker now holds such a registration and pings the old core; it registers the federate once the old core is found lost (within one timeout period) or its old instance has disconnected, and refuses it as a duplicate name if the old core answers.
 - Fixed a late disconnect of a reentrant federate's earlier registration marking its new registration disconnected at the root. The root numbers each registration of a federate, sends the number in the federate acknowledgement (`CMD_FED_ACK`), and ignores a `CMD_DISCONNECT_FED` that carries the number of an earlier one; older peers send 0, which is handled as before.
+- Fixed messages for a core that had left a subbroker, such as a reply still on its way to it, circling between the subbroker and the root.
 
 ## [3.7.1][] - 2026-11-22
 
