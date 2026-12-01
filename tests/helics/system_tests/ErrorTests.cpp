@@ -171,6 +171,7 @@ TEST_P(refused_core_tests, others_stay_connected_after_refused_broker_nosan)
     }
     catch (const helics::HelicsException&) {
         // the refusal may also be reported by an exception
+        ;
     }
     if (refused) {
         refused->disconnect();
