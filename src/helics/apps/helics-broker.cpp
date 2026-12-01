@@ -137,7 +137,7 @@ int main(int argc, char* argv[])  // NOLINT
                     // the broker app removes the arguments it parses, such as the name and core
                     // type, so each broker gets its own copy
                     auto brokerArgs = cmdLine.remainArgs();
-                    helics::BrokerKeeper brkapp{brokerArgs};
+                    const helics::BrokerKeeper brkapp{brokerArgs};
                 }
                 // the broker that ended holds its log file until it is destroyed; destroy it so
                 // the next broker, which has the same name, can open the file again
