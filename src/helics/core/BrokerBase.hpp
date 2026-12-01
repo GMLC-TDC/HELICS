@@ -154,6 +154,9 @@ class BrokerBase {
     bool allowRemoteControl{true};  //!< if true allows some remote operation
     /// error if there are unmatched connections on init
     bool errorOnUnmatchedConnections{false};
+    /// run the connection checks on schedule while traffic flows; set for brokers, cores keep
+    /// checking only when quiet
+    bool checkConnectionsWhenBusy{false};
     bool globalDisconnect{false};  //!< if true specify that federates should stay connected until a
                                    //!< global disconnect operation
     /// time when the error condition started; related to the errorDelay

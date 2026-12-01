@@ -1163,7 +1163,9 @@ void CoreBroker::processCommand(ActionMessage&& command)
             break;
 
         case CMD_TICK:
-            if (getBrokerState() == BrokerState::OPERATING) {
+            if (getBrokerState() == BrokerState::OPERATING &&
+                (isReasonForTick(command.messageID, TickForwardingReasons::NO_COMMS) ||
+                 isReasonForTick(command.messageID, TickForwardingReasons::PING_RESPONSE))) {
                 timeoutMon->tick(this);
                 LOG_SUMMARY(global_broker_id_local, getIdentifier(), " broker tick");
             }
@@ -1836,9 +1838,9 @@ void CoreBroker::processBrokerConfigureCommands(ActionMessage& cmd)
             setLoggingFile(cmd.payload.to_string());
             break;
         case REQUEST_TICK_FORWARDING:
-            if (checkActionFlag(cmd, indicator_flag)) {
-                setTickForwarding(TickForwardingReasons::PING_RESPONSE, true);
-            }
+            // the timeout monitor sends this without the flag once all ping replies are in
+            setTickForwarding(TickForwardingReasons::PING_RESPONSE,
+                              checkActionFlag(cmd, indicator_flag));
             break;
         default:
             break;
@@ -2473,11 +2475,13 @@ CoreBroker::CoreBroker(bool setAsRootBroker) noexcept:
     _isRoot(setAsRootBroker), isRootc(setAsRootBroker),
     timeoutMon(std::make_unique<TimeoutMonitor>())
 {
+    checkConnectionsWhenBusy = true;
 }
 
 CoreBroker::CoreBroker(std::string_view broker_name):
     BrokerBase(broker_name), timeoutMon(std::make_unique<TimeoutMonitor>())
 {
+    checkConnectionsWhenBusy = true;
 }
 
 void CoreBroker::configure(std::string_view configureString)
