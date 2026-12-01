@@ -33,7 +33,12 @@ SPDX-License-Identifier: BSD-3-Clause
 // the state a broker reports for one of the cores it knows
 static std::string coreState(helics::Broker& brk, const std::string& coreName)
 {
-    auto state = helics::fileops::loadJsonStr(brk.query(brk.getIdentifier(), "current_state"));
+    const auto reply = brk.query(brk.getIdentifier(), "current_state");
+    if (reply.starts_with('#')) {
+        // the broker no longer answers queries
+        return reply;
+    }
+    auto state = helics::fileops::loadJsonStr(reply);
     for (const auto& core : state["cores"]) {
         if (core["attributes"]["name"] == coreName) {
             return core["state"].get<std::string>();
@@ -707,6 +712,325 @@ TEST(broker_timeout, core_fail_error)
     core->disconnect();
     Fed2->finalize();
     Fed1->finalize();
+}
+
+// losing a core whose federates are all reentrant is treated as a disconnect so they can rejoin
+TEST(broker_timeout, reentrant_core_fail_rejoin)
+{
+    auto brk =
+        helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic --timeout=1s --tick=500ms");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreName = "crent1";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+
+    fedInfo.coreName = "crent2";
+    fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
+    auto Fed2 = std::make_shared<helics::ValueFederate>("test2", fedInfo);
+
+    Fed1->setFlagOption(HELICS_HANDLE_OPTION_RECONNECTABLE);
+    auto& in1 = Fed1->registerSubscription("pub2");
+    Fed2->registerGlobalPublication<double>("pub2");
+
+    Fed1->enterExecutingModeAsync();
+    Fed2->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+
+    auto core = Fed2->getCorePointer();
+    auto tcr = std::dynamic_pointer_cast<helics::testcore::TestCore>(core);
+    EXPECT_TRUE(tcr);
+
+    auto cms = tcr->getCommsObjectPointer();
+    cms->haltComms();  // this will terminate communications abruptly
+    tcr.reset();
+
+    // wait for the broker to detect the lost core
+    EXPECT_TRUE(waitForCondition([&brk]() { return coreState(*brk, "crent2") == "disconnected"; },
+                                 std::chrono::milliseconds(4000)));
+    EXPECT_TRUE(brk->isConnected());
+    EXPECT_NE(Fed1->getCurrentMode(), helics::Federate::Modes::ERROR_STATE);
+
+    fedInfo.coreName = "crent3";
+    fedInfo.coreInitString = "--dynamic --broker=" + brk->getIdentifier();
+    std::unique_ptr<helics::ValueFederate> Fed2Redo;
+    EXPECT_NO_THROW(Fed2Redo = std::make_unique<helics::ValueFederate>("test2", fedInfo));
+    if (Fed2Redo && brk->isConnected()) {
+        auto& pub2redo = Fed2Redo->registerGlobalPublication<double>("pub2");
+        Fed2Redo->enterExecutingMode();
+        pub2redo.publish(-19.45);
+        Fed2Redo->requestTimeAsync(5.0);
+        helics::Time granted{helics::timeZero};
+        EXPECT_NO_THROW(granted = Fed1->requestTime(5.0));
+        EXPECT_GT(granted, helics::timeZero);
+        EXPECT_DOUBLE_EQ(in1.getDouble(), -19.45);
+        Fed2Redo->requestTimeComplete();
+        Fed2Redo->finalize();
+    }
+    Fed1->finalize();
+    core->disconnect();
+    brk->disconnect();
+}
+
+// lose the core of one federate under a subbroker that also holds a federate on another core;
+// subArgs sets the subbroker timers: with its default 30 s timeout only the root can see the loss
+// within the test, with a shorter one than the root the subbroker sees it first
+static void
+    loseCoreUnderSubbroker(const std::string& tag, const std::string& subArgs, bool reentrant)
+{
+    auto brk =
+        helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic --timeout=1s --tick=200ms");
+    brk->connect();
+    auto sub =
+        helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                      "--dynamic --broker=" + brk->getIdentifier() + " " + subArgs);
+    sub->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "csubroot" + tag;
+    auto Fed1 = std::make_shared<helics::Federate>("test1", fedInfo);
+
+    fedInfo.coreInitString = "--broker=" + sub->getIdentifier();
+    fedInfo.coreName = "csubother" + tag;
+    auto Fed3 = std::make_shared<helics::Federate>("test3", fedInfo);
+
+    fedInfo.coreName = "csublost" + tag;
+    if (reentrant) {
+        fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
+    }
+    auto Fed2 = std::make_shared<helics::Federate>("test2", fedInfo);
+
+    Fed1->enterExecutingModeAsync();
+    Fed3->enterExecutingModeAsync();
+    Fed2->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+    Fed3->enterExecutingModeComplete();
+
+    auto core = Fed2->getCorePointer();
+    auto tcr = std::dynamic_pointer_cast<helics::testcore::TestCore>(core);
+    EXPECT_TRUE(tcr);
+    tcr->getCommsObjectPointer()->haltComms();  // this will terminate communications abruptly
+    tcr.reset();
+
+    if (reentrant) {
+        // wait for both brokers to drop the lost core
+        EXPECT_TRUE(waitForCondition(
+            [&brk, &sub, &tag]() {
+                return coreState(*brk, "csublost" + tag) == "disconnected" &&
+                    coreState(*sub, "csublost" + tag) == "disconnected";
+            },
+            std::chrono::milliseconds(15000)));
+        EXPECT_TRUE(brk->isConnected());
+        EXPECT_TRUE(sub->isConnected());
+        EXPECT_EQ(coreState(*brk, "csublost" + tag), "disconnected");
+        EXPECT_EQ(coreState(*sub, "csublost" + tag), "disconnected");
+    } else {
+        EXPECT_TRUE(brk->waitForDisconnect(std::chrono::milliseconds(15000)));
+    }
+    Fed1->finalize();
+    Fed3->finalize();
+    core->disconnect();
+    sub->disconnect();
+    brk->disconnect();
+}
+
+// a lost core whose federates are all reentrant is a disconnect also under a subbroker, even
+// though another federate of that subbroker is not reentrant
+TEST(broker_timeout, reentrant_core_fail_subbroker)
+{
+    // only the root can see the loss
+    loseCoreUnderSubbroker("rt", "", true);
+}
+
+TEST(broker_timeout, reentrant_core_fail_subbroker_detects)
+{
+    // the subbroker sees the loss first
+    loseCoreUnderSubbroker("st", "--timeout=1s --tick=200ms", true);
+}
+
+// losing a core with a federate that is not reentrant under a subbroker still errors
+TEST(broker_timeout, core_fail_subbroker_error)
+{
+    loseCoreUnderSubbroker("re", "", false);
+    loseCoreUnderSubbroker("se", "--timeout=1s --tick=200ms", false);
+}
+
+// a subbroker of an earlier version passes a lost connection up to the root addressed to
+// parent_broker_id, also when the root asked it about the loss; the root ends the federation
+// as it did before rather than ignoring it
+TEST(broker_timeout, core_fail_subbroker_error_from_older_subbroker)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--timeout=30s");
+    brk->connect();
+    auto sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--broker=" + brk->getIdentifier());
+    sub->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.coreInitString = "-f 1 --broker=" + brk->getIdentifier();
+    fedInfo.coreName = "colderroot";
+    auto Fed1 = std::make_shared<helics::Federate>("test1", fedInfo);
+    fedInfo.coreInitString = "-f 1 --broker=" + sub->getIdentifier();
+    fedInfo.coreName = "coldersub";
+    auto Fed2 = std::make_shared<helics::Federate>("test2", fedInfo);
+    Fed1->enterExecutingModeAsync();
+    Fed2->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+
+    int coreId{-1};
+    auto state = helics::fileops::loadJsonStr(brk->query("root", "current_state"));
+    for (const auto& core : state["cores"]) {
+        if (core["attributes"]["name"] == "coldersub") {
+            coreId = core["attributes"]["id"].get<int>();
+        }
+    }
+    ASSERT_GT(coreId, 0);
+    helics::ActionMessage lost(helics::CMD_CONNECTION_ERROR);
+    lost.source_id = helics::GlobalFederateId(coreId);
+    lost.dest_id = helics::parent_broker_id;
+    auto root = std::dynamic_pointer_cast<helics::CoreBroker>(brk);
+    ASSERT_TRUE(root);
+    root->addActionMessage(lost);
+
+    EXPECT_TRUE(brk->waitForDisconnect(std::chrono::milliseconds(5000)));
+    Fed1->finalize();
+    Fed2->finalize();
+    sub->disconnect();
+    brk->disconnect();
+}
+
+// a core that holds no federate stops answering while the federation runs and nothing has left
+// it before: it takes nothing with it, so the root drops it instead of ending the federation
+static void loseCoreWithoutFederate(const std::string& tag, bool underSubbroker)
+{
+    auto brk =
+        helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic --timeout=1s --tick=200ms");
+    brk->connect();
+    std::shared_ptr<helics::Broker> sub;
+    if (underSubbroker) {
+        sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                            "--dynamic --broker=" + brk->getIdentifier());
+        sub->connect();
+    }
+    auto& near = underSubbroker ? *sub : *brk;
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "cnofedroot" + tag;
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+    fedInfo.coreInitString = "--broker=" + near.getIdentifier();
+    fedInfo.coreName = "cnofedother" + tag;
+    auto Fed3 = std::make_shared<helics::ValueFederate>("test3", fedInfo);
+    Fed1->enterExecutingModeAsync();
+    Fed3->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+
+    auto core = helics::CoreFactory::create(CORE_TYPE_TO_TEST,
+                                            "cnofedlost" + tag,
+                                            "--dynamic --broker=" + near.getIdentifier());
+    ASSERT_TRUE(core->connect());
+    auto tcr = std::dynamic_pointer_cast<helics::testcore::TestCore>(core);
+    ASSERT_TRUE(tcr);
+    tcr->getCommsObjectPointer()->haltComms();
+    tcr.reset();
+
+    waitForCondition(
+        [&]() {
+            return Fed1->getCurrentMode() == helics::Federate::Modes::ERROR_STATE ||
+                coreState(*brk, "cnofedlost" + tag) == "disconnected";
+        },
+        std::chrono::milliseconds(5000));
+    ASSERT_NE(Fed1->getCurrentMode(), helics::Federate::Modes::ERROR_STATE);
+    EXPECT_EQ(coreState(*brk, "cnofedlost" + tag), "disconnected");
+    for (int step = 1; step <= 3; ++step) {
+        Fed3->requestTimeAsync(step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed1->requestTime(step)), step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed3->requestTimeComplete()), step);
+    }
+    Fed1->finalize();
+    Fed3->finalize();
+    core->disconnect();
+    if (sub) {
+        sub->disconnect();
+    }
+    brk->disconnect();
+}
+
+TEST(broker_timeout, lost_core_without_federate_is_dropped)
+{
+    loseCoreWithoutFederate("root", false);
+}
+
+TEST(broker_timeout, lost_core_without_federate_is_dropped_subbroker)
+{
+    loseCoreWithoutFederate("sub", true);
+}
+
+// a core that is still alive may register its first federate long after it connected, also
+// once another member has left; it answers the pings in between and is not dropped
+static void registerFirstFederateLate(const std::string& tag, bool earlierLeave)
+{
+    auto brk =
+        helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic --timeout=1s --tick=200ms");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "clatefirst" + tag;
+    auto Fed0 = std::make_shared<helics::ValueFederate>("test0", fedInfo);
+    fedInfo.coreName = "clateroot" + tag;
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+    Fed0->enterExecutingModeAsync();
+    Fed1->enterExecutingMode();
+    Fed0->enterExecutingModeComplete();
+    if (earlierLeave) {
+        Fed0->finalize();
+    }
+
+    auto core = helics::CoreFactory::create(CORE_TYPE_TO_TEST,
+                                            "clatecore" + tag,
+                                            "--dynamic --broker=" + brk->getIdentifier());
+    // the root keeps checking the core before it gets its federate; a core that answers its pings
+    // must not be dropped, so wait for a few rounds of replies
+    auto replies = countTraceLines(*brk, "cmd:ping reply");
+    ASSERT_TRUE(core->connect());
+    EXPECT_TRUE(waitForCondition([&replies]() { return replies->load() >= 12; },
+                                 std::chrono::milliseconds(15000)));
+    brk->setLoggingLevel(HELICS_LOG_LEVEL_WARNING);
+    EXPECT_TRUE(brk->isConnected());
+    EXPECT_EQ(coreState(*brk, "clatecore" + tag), "connected");
+
+    fedInfo.coreInitString = "";
+    fedInfo.coreName = "clatecore" + tag;
+    auto Fed2 = std::make_shared<helics::ValueFederate>("test2", fedInfo);
+    Fed2->enterExecutingMode();
+    for (int step = 1; step <= 3; ++step) {
+        Fed2->requestTimeAsync(step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed1->requestTime(step)), step);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed2->requestTimeComplete()), step);
+    }
+    EXPECT_NE(coreState(*brk, "clatecore" + tag), "disconnected");
+
+    Fed2->finalize();
+    Fed1->finalize();
+    if (!earlierLeave) {
+        Fed0->finalize();
+    }
+    core.reset();
+    brk->disconnect();
+}
+
+TEST(broker_timeout, first_federate_registered_late)
+{
+    registerFirstFederateLate("alone", false);
+}
+
+TEST(broker_timeout, first_federate_registered_late_after_leave)
+{
+    registerFirstFederateLate("left", true);
 }
 
 #ifdef HELICS_ENABLE_ZMQ_CORE

@@ -15,6 +15,7 @@ Everything within a major version number should be code compatible (with the exc
 
 - Replaced the bundled toml11 parser with toml++ for TOML configuration files and strings.
 - The C shared library now always includes the full HELICS apps API, including `helicsAppFree` and `helicsAppDestroy` in shared-library-only packages used by matHELICS. Set `HELICS_BUILD_APP_EXECUTABLES=OFF` to omit the standalone tools.
+- A broker that loses a core or broker to a communication timeout now handles the loss as a disconnect, not an error that ends the federation, when every active federate behind it is reentrant or when it is a core with no live federate. Under a subbroker the root passes the loss down to the broker the connection is registered with, which decides; a subbroker from an earlier release passes it back up and the root errors the federation as before. The new `CMD_CONNECTION_ERROR` exchange between brokers makes this a network-protocol change.
 - The interface generation workflow now regenerates the C API reference and Doxygen function index from the public C headers.
 
 ### Fixed
@@ -28,7 +29,6 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed a broker with steady traffic, for example realtime federates granting every period, never running its ping and timeout checks, so a core that was killed was never detected, and a root broker that had lost one connection no longer checking the others. Brokers now start a connection check once per timeout period while busy; cores are unchanged.
 - Fixed a reentrant federate whose process died and that starts again on a new core before the broker noticed the old core is gone: the rejoin failed with "Duplicate Publication names", and the later loss of the old core errored the federation. The broker now holds such a registration and pings the old core; it registers the federate once the old core is found lost (within one timeout period) or its old instance has disconnected, and refuses it as a duplicate name if the old core answers.
 - Fixed a late disconnect of a reentrant federate's earlier registration marking its new registration disconnected at the root. The root numbers each registration of a federate, sends the number in the federate acknowledgement (`CMD_FED_ACK`), and ignores a `CMD_DISCONNECT_FED` that carries the number of an earlier one; older peers send 0, which is handled as before.
-
 ## [3.7.1][] - 2026-11-22
 
 This patch adds backpressure for queued value updates, fixes broker initialization and timeout handling, and updates release builds.

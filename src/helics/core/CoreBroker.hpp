@@ -390,6 +390,12 @@ class CoreBroker: public Broker, public BrokerBase {
     void disconnectBroker(BasicBrokerInfo& brk);
     /** mark this broker and all other that have this as a parent as disconnected*/
     void markAsDisconnected(GlobalBrokerId brkid);
+    /** check if a broker or core has active federates and all of them are reentrant*/
+    bool hasOnlyReentrantFederates(GlobalBrokerId brkid) const;
+    /** get the id of a broker or core and of every broker and core below it*/
+    std::vector<GlobalBrokerId> brokerAndBelow(GlobalBrokerId brkid) const;
+    /** check if a core has no federate that is still connected*/
+    bool isCoreWithoutFederates(const BasicBrokerInfo* brk) const;
     /** check to make sure there are no in-flight queries that need to be resolved*/
     void checkInFlightQueries(GlobalBrokerId brkid);
     /** run a check for a named interface*/
