@@ -24,6 +24,7 @@ Everything within a major version number should be code compatible (with the exc
 - Callback federates now honor the `stop_time` configured at creation.
 - Fixed an intermittent broker crash when an endpoint registered after a filter targeting it had closed. Closing an interface now clears its pending and reconnectable target requests.
 - Fixed data races when a federate is queried from a thread other than the one running it. The `subscriptions` query released the federate's processing lock while the federate could still be using it, and federate interface queries such as `inputs` and `publications` read the core's internal handle table from outside the core thread.
+- Fixed a ZMQ broker or core that sends to a peer that stopped reading, such as a host that was powered off without closing the connection, blocking all of its sending once the queue for that peer was full. Its messages to every other connection then stopped as well, so the federates below a subbroker that lost its parent this way never got the error. The outgoing ZMQ sockets now have no send limit.
 
 ## [3.7.1][] - 2026-11-22
 

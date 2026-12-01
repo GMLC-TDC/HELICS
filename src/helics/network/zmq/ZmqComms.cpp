@@ -526,6 +526,10 @@ void ZmqComms::queue_tx_function()
 
     zmq::socket_t brokerPushSocket(ctx->getBaseContext(), ZMQ_PUSH);
     brokerPushSocket.setsockopt(ZMQ_LINGER, 200);
+    // no send limit on the outgoing sockets: a peer that stops reading, such as a host that went
+    // away without closing the connection, would block this thread at the limit and with it the
+    // messages for every other route; what is not sent waits here instead of in the queue
+    brokerPushSocket.setsockopt(ZMQ_SNDHWM, 0);
     std::map<route_id, zmq::socket_t> routes;  // for all the other possible routes
     // ZmqRequestSets priority_routes;  //!< object to handle the management of the priority
     // routes
@@ -552,6 +556,7 @@ void ZmqComms::queue_tx_function()
                         brokerPushSocket.close();
                         brokerPushSocket = zmq::socket_t(ctx->getBaseContext(), ZMQ_PUSH);
                         brokerPushSocket.setsockopt(ZMQ_LINGER, 200);
+                        brokerPushSocket.setsockopt(ZMQ_SNDHWM, 0);
                         brokerTargetAddress = cmd.payload.to_string();
                         brokerPort = cmd.getExtraData();
                         brokerPushSocket.connect(makePortAddress(brokerTargetAddress, brokerPort));
@@ -563,6 +568,7 @@ void ZmqComms::queue_tx_function()
 
                             auto zsock = zmq::socket_t(ctx->getBaseContext(), ZMQ_PUSH);
                             zsock.setsockopt(ZMQ_LINGER, 100);
+                            zsock.setsockopt(ZMQ_SNDHWM, 0);
                             if (interfaceAndPort.second) {
                                 zsock.connect(makePortAddress(interfaceAndPort.first,
                                                               *interfaceAndPort.second));

@@ -518,6 +518,56 @@ TEST(ZMQCore, zmqComm_transmit_add_route)
     std::this_thread::sleep_for(200ms);
 }
 
+// a route whose peer stops reading must not hold up the messages for the other routes
+TEST(ZMQCore, zmqComm_stalled_route_does_not_block_others)
+{
+    std::this_thread::sleep_for(300ms);
+    std::atomic<int> counter{0};
+    helics::zeromq::ZmqComms comm;
+    helics::zeromq::ZmqComms comm2;
+
+    comm.loadTargetInfo(host, host);
+    comm2.loadTargetInfo(host, std::string());
+    comm.setBrokerPort(23405);
+    comm.setName("tests");
+    comm2.setName("broker");
+    comm2.setPortNumber(23405);
+    comm.setPortNumber(23407);
+    comm.setCallback([&counter](const helics::ActionMessage& /*m*/) { ++counter; });
+    comm2.setCallback([](const helics::ActionMessage& /*m*/) {});
+    ASSERT_TRUE(comm2.connect());
+    ASSERT_TRUE(comm.connect());
+
+    // a peer that keeps the connection open but never reads, like a host that is gone
+    auto ctx = ZmqContextManager::getContextPointer();
+    zmq::socket_t stalled(ctx->getBaseContext(), ZMQ_PULL);
+    stalled.setsockopt(ZMQ_RCVHWM, 1);
+    stalled.setsockopt(ZMQ_RCVBUF, 4096);
+    stalled.setsockopt(ZMQ_LINGER, 0);
+    stalled.bind("tcp://127.0.0.1:23411");
+
+    comm2.addRoute(helics::route_id(5), "tcp://127.0.0.1:23411");
+    comm2.addRoute(helics::route_id(4), comm.getAddress());
+    helics::ActionMessage big(helics::CMD_SEND_MESSAGE);
+    big.payload = std::string(20000, 'x');
+    for (int ii = 0; ii < 3000; ++ii) {
+        comm2.transmit(helics::route_id(5), big);
+    }
+    comm2.transmit(helics::route_id(4), helics::CMD_ACK);
+    int lcnt = 0;
+    while (counter == 0 && lcnt < 25) {
+        std::this_thread::sleep_for(200ms);
+        ++lcnt;
+    }
+    EXPECT_EQ(counter, 1);
+
+    // closing the stalled peer lets a blocked sender go, so the cleanup does not hang
+    stalled.close();
+    comm.disconnect();
+    comm2.disconnect();
+    std::this_thread::sleep_for(200ms);
+}
+
 TEST(ZMQCore, zmqCore_initialization)
 {
     // sleep to clear any residual from the previous test
