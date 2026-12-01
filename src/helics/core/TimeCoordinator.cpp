@@ -494,6 +494,11 @@ Time TimeCoordinator::getNextPossibleTime() const
     return generateAllowedTime(time_grantBase + std::max(info.timeDelta, info.period));
 }
 
+Time TimeCoordinator::getFederationTime() const
+{
+    return (dependencyCount() > 0) ? generateAllowedTime(total.next) : Time::maxVal();
+}
+
 Time TimeCoordinator::generateAllowedTime(Time testTime) const
 {
     if (info.period > timeEpsilon) {
@@ -1200,8 +1205,13 @@ MessageProcessingResult TimeCoordinator::checkExecEntry(GlobalFederateId trigger
         if (ret == MessageProcessingResult::NEXT_STEP) {
             updateTimeFactors();
             if (dependencyCount() > 0) {
+                const Time federationTime = generateAllowedTime(total.next);
+                if (joinedLate) {
+                    joinTime = federationTime;
+                }
+                // one step before the next time of its dependencies, but never before time zero
                 time_granted =
-                    generateAllowedTime(total.next) - (std::max)(info.period, info.timeDelta);
+                    (std::max)(timeZero, federationTime - (std::max)(info.period, info.timeDelta));
             } else {
                 time_granted = timeZero;
             }
