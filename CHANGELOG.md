@@ -25,6 +25,7 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed an intermittent broker crash when an endpoint registered after a filter targeting it had closed. Closing an interface now clears its pending and reconnectable target requests.
 - Fixed data races when a federate is queried from a thread other than the one running it. The `subscriptions` query released the federate's processing lock while the federate could still be using it, and federate interface queries such as `inputs` and `publications` read the core's internal handle table from outside the core thread.
 - Fixed `helics_broker --autorestart` starting the second and later brokers without the `--name` and `--coretype` it was given, so they came back under a generated name and the default core type.
+- Fixed `helics_broker --autorestart` with `--logfile` writing nothing to the file after the first restart ("logger with name ... already exists"): the broker that ended still held its logger. The program now destroys the ended broker before it starts the next one.
 
 ## [3.7.1][] - 2026-11-22
 

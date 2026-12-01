@@ -275,8 +275,9 @@ static void stopProgram(const std::string& pidFile, std::future<int>& res)
 }
 
 /** a broker started again by helics_broker --autorestart keeps the name and core type it was
-given; the federations use the default port of the core type*/
-static void autorestartKeepsName(const std::string& coreTypeName)
+given; the federations use the default port of the core type. With a log file, each broker
+writes to it*/
+static void autorestartKeepsName(const std::string& coreTypeName, const std::string& logFile = "")
 {
     exeTestRunner brokerExe(HELICS_INSTALL_LOC, HELICS_BUILD_LOC, "helics_broker");
     if (!brokerExe.isActive()) {
@@ -284,10 +285,15 @@ static void autorestartKeepsName(const std::string& coreTypeName)
     }
     const std::string pidFile = "autorestart_" + coreTypeName + ".pid";
     std::filesystem::remove(pidFile);
+    std::string logArgs;
+    if (!logFile.empty()) {
+        std::filesystem::remove(logFile);
+        logArgs = " --loglevel=summary --logfile=" + logFile;
+    }
     // run it in the background of a shell so it can be stopped by its process id
     auto res = brokerExe.runAsync("--autorestart -f 1 --coretype=" + coreTypeName +
-                                  " --name=restart_broker > /dev/null 2>&1 & echo $! > " + pidFile +
-                                  "; wait $!");
+                                  " --name=restart_broker" + logArgs +
+                                  " > /dev/null 2>&1 & echo $! > " + pidFile + "; wait $!");
     const auto coreType = helics::core::coreTypeFromString(coreTypeName);
 
     // each federation ends the broker, which starts again 3 seconds later; a core that reaches
@@ -318,6 +324,18 @@ static void autorestartKeepsName(const std::string& coreTypeName)
     EXPECT_EQ(runFederation(), "\"restart_broker\"");
 
     stopProgram(pidFile, res);
+    if (!logFile.empty()) {
+        int started{0};
+        std::ifstream log(logFile);
+        for (std::string line; std::getline(log, line);) {
+            if (line.find("Broker restart_broker connected on") != std::string::npos) {
+                ++started;
+            }
+        }
+        EXPECT_GE(started, 2) << "the restarted broker did not write to the log file";
+        log.close();
+        std::filesystem::remove(logFile);
+    }
     helics::BrokerFactory::terminateAllBrokers();
     helics::CoreFactory::terminateAllCores();
 }
@@ -326,6 +344,11 @@ static void autorestartKeepsName(const std::string& coreTypeName)
 TEST(BrokerAppTests, autorestart_keeps_name_exe)
 {
     autorestartKeepsName("zmq");
+}
+
+TEST(BrokerAppTests, autorestart_keeps_log_file_exe)
+{
+    autorestartKeepsName("zmq", "autorestart_log.txt");
 }
 #    endif
 
