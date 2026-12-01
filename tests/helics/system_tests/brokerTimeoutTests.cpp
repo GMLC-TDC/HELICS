@@ -6,6 +6,7 @@ SPDX-License-Identifier: BSD-3-Clause
 */
 
 #include "../application_api/testFixtures.hpp"
+#include "../sequencing_tests/sequencingHelpers.hpp"
 #include "helics/common/JsonProcessingFunctions.hpp"
 #include "helics/core/core-exceptions.hpp"
 
@@ -18,7 +19,6 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "helics/core/ActionMessage.hpp"
 #include "helics/core/CommonCore.hpp"
 #include "helics/core/CoreBroker.hpp"
-#include "helics/network/test/TestBroker.h"
 #include "helics/network/test/TestComms.h"
 #include "helics/network/test/TestCore.h"
 
@@ -406,15 +406,15 @@ TEST(broker_timeout, broker_fail_timeout_with_core_traffic)
 
     EXPECT_TRUE(waitForCondition([&steps]() { return steps.load() >= 20; },
                                  std::chrono::milliseconds(5000)));
-    auto tbrk = std::dynamic_pointer_cast<helics::testcore::TestBroker>(brk);
-    ASSERT_TRUE(tbrk);
-    tbrk->getCommsObjectPointer()->haltComms();  // the broker goes silent
+    // hold everything the broker sends, so it goes silent without disconnecting
+    auto held = helics::delayMessages(brk.get(), 0, 8000);
 
     // detection takes at most two timeouts and a tick
     EXPECT_TRUE(
         waitForCondition([&errored]() { return errored.load(); }, std::chrono::milliseconds(6000)));
     stop.store(true);
     traffic.join();
+    held.wait();
     Fed1->finalize();
     brk->disconnect();
 }
@@ -1164,14 +1164,14 @@ TEST(broker_timeout, subbroker_that_lost_its_parent_terminates)
     Fed1->registerGlobalPublication<double>("pub1");
     Fed1->enterExecutingMode();
 
-    auto root = std::dynamic_pointer_cast<helics::testcore::TestBroker>(brk);
-    ASSERT_TRUE(root);
-    root->getCommsObjectPointer()->haltComms();  // the parent stops answering
+    // hold everything the root sends, so the parent stops answering
+    auto held = helics::delayMessages(brk.get(), 0, 4000);
 
     EXPECT_TRUE(sub->waitForDisconnect(std::chrono::milliseconds(8000)));
     EXPECT_FALSE(sub->isConnected());
     Fed1->getCorePointer()->disconnect();
     sub->disconnect();
+    held.wait();
     brk->disconnect();
 }
 
@@ -3031,11 +3031,8 @@ static void restartSubbroker(const std::string& tag, int subFeds)
         other->enterExecutingModeComplete();
     }
 
-    // the link between the subbroker and the root is cut
-    auto tsub = std::dynamic_pointer_cast<helics::testcore::TestBroker>(sub);
-    ASSERT_TRUE(tsub);
-    tsub->getCommsObjectPointer()->haltComms();
-    tsub.reset();
+    // the subbroker stops answering the root: hold everything it sends
+    auto held = helics::delayMessages(sub.get(), 0, 4000);
     ASSERT_TRUE(sub->waitForDisconnect(std::chrono::milliseconds(8000)));
     ASSERT_TRUE(
         waitForCondition([&brk,
@@ -3047,6 +3044,7 @@ static void restartSubbroker(const std::string& tag, int subFeds)
         other->getCorePointer()->disconnect();
     }
     others.clear();
+    held.wait();
     sub.reset();
     helics::BrokerFactory::cleanUpBrokers(std::chrono::milliseconds(500));
 

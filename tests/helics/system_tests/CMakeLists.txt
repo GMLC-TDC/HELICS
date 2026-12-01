@@ -26,6 +26,8 @@ set(system_test_sources
     ../application_api/testFixtures.hpp
     ../apps/exeTestHelper.cpp
     ../apps/exeTestHelper.h
+    ../sequencing_tests/sequencingHelpers.cpp
+    ../sequencing_tests/sequencingHelpers.hpp
 )
 
 if(NOT HELICS_DISABLE_ASIO)
