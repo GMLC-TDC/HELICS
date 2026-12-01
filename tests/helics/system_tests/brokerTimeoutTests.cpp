@@ -15,6 +15,7 @@ SPDX-License-Identifier: BSD-3-Clause
 /** these test cases test out the value converters
  */
 #include "helics/application_api.hpp"
+#include "helics/network/test/TestBroker.h"
 #include "helics/network/test/TestComms.h"
 #include "helics/network/test/TestCore.h"
 
@@ -309,6 +310,53 @@ TEST(broker_timeout, core_fail_timeout_with_traffic)
     Fed1->finalize();
     Fed2->finalize();
     Fed3->finalize();
+}
+
+// a core with steady traffic of its own must still notice that its broker is gone
+TEST(broker_timeout, broker_fail_timeout_with_core_traffic)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--timeout=1s --tick=200ms");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreName = "cbtraffic1";
+    fedInfo.coreInitString = "--timeout=1s --tick=200ms";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+    auto& pub1 = Fed1->registerGlobalPublication<double>("btraffic1");
+    Fed1->enterExecutingMode();
+
+    // the federate has no dependencies, so its core grants it on its own and stays busy
+    std::atomic<int> steps{0};
+    std::atomic<bool> errored{false};
+    std::atomic<bool> stop{false};
+    std::thread traffic([&]() {
+        try {
+            while (!stop.load()) {
+                pub1.publish(Fed1->getCurrentTime());
+                Fed1->requestNextStep();
+                ++steps;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        catch (const helics::HelicsException&) {
+            errored.store(true);
+        }
+    });
+
+    EXPECT_TRUE(waitForCondition([&steps]() { return steps.load() >= 20; },
+                                 std::chrono::milliseconds(5000)));
+    auto tbrk = std::dynamic_pointer_cast<helics::testcore::TestBroker>(brk);
+    ASSERT_TRUE(tbrk);
+    tbrk->getCommsObjectPointer()->haltComms();  // the broker goes silent
+
+    // detection takes at most two timeouts and a tick
+    EXPECT_TRUE(
+        waitForCondition([&errored]() { return errored.load(); }, std::chrono::milliseconds(6000)));
+    stop.store(true);
+    traffic.join();
+    Fed1->finalize();
+    brk->disconnect();
 }
 
 // a broker that has handled one lost core must still notice the next one

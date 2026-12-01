@@ -49,6 +49,8 @@ void TimeoutMonitor::tick(CommonCore* core)
             core->transmit(parent_route_id, png);
             parentConnection.lastPing = std::chrono::steady_clock::now();
             parentConnection.waitingForPingReply = true;
+            // check the reply on every tick, also while traffic flows
+            core->setTickForwarding(BrokerBase::TickForwardingReasons::PING_RESPONSE, true);
         }
         //}
     } else if ((core->isConnected()) &&

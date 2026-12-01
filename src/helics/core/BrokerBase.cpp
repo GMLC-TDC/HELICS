@@ -979,28 +979,17 @@ void BrokerBase::queueProcessingLoop()
                     break;
                 }
 #ifndef DISABLE_TICK
-                if (!checkConnectionsWhenBusy) {
-                    if (messagesSinceLastTick == 0) {
-                        command.messageID = forwardingReasons |
-                            static_cast<uint32_t>(TickForwardingReasons::NO_COMMS);
-                        processCommand(std::move(command));
-                    } else if (forwardTick) {
-                        command.messageID = forwardingReasons;
-                    }
-                } else {
-                    // traffic from some connections does not show that all of them are alive,
-                    // so the connection checks still run once per timeout period when busy
-                    auto tickTime = std::chrono::steady_clock::now();
-                    if (messagesSinceLastTick == 0 ||
-                        tickTime - lastConnectionCheck >= timeout.to_ms()) {
-                        lastConnectionCheck = tickTime;
-                        command.messageID = forwardingReasons |
-                            static_cast<uint32_t>(TickForwardingReasons::NO_COMMS);
-                        processCommand(std::move(command));
-                    } else if (forwardTick) {
-                        command.messageID = forwardingReasons;
-                        processCommand(std::move(command));
-                    }
+                // traffic from some connections does not show that all of them are alive,
+                // so the connection checks still run once per timeout period when busy
+                if (messagesSinceLastTick == 0 ||
+                    std::chrono::steady_clock::now() - lastConnectionCheck >= timeout.to_ms()) {
+                    lastConnectionCheck = std::chrono::steady_clock::now();
+                    command.messageID =
+                        forwardingReasons | static_cast<uint32_t>(TickForwardingReasons::NO_COMMS);
+                    processCommand(std::move(command));
+                } else if (forwardTick) {
+                    command.messageID = forwardingReasons;
+                    processCommand(std::move(command));
                 }
 #endif
                 messagesSinceLastTick = 0;

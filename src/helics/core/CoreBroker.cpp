@@ -2475,13 +2475,11 @@ CoreBroker::CoreBroker(bool setAsRootBroker) noexcept:
     _isRoot(setAsRootBroker), isRootc(setAsRootBroker),
     timeoutMon(std::make_unique<TimeoutMonitor>())
 {
-    checkConnectionsWhenBusy = true;
 }
 
 CoreBroker::CoreBroker(std::string_view broker_name):
     BrokerBase(broker_name), timeoutMon(std::make_unique<TimeoutMonitor>())
 {
-    checkConnectionsWhenBusy = true;
 }
 
 void CoreBroker::configure(std::string_view configureString)
