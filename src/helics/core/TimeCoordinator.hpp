@@ -96,6 +96,9 @@ class TimeCoordinator: public BaseTimeCoordinator {
   protected:
     /// if set to true the time coordinator is joining an ongoing co-simulation
     bool dynamicJoining{false};
+    bool joinedLate{false};  //!< the federate joined a federation that was already running
+    /// the time the federation had reached when a late federate entered executing mode
+    Time joinTime{timeZero};
 
     std::atomic<int32_t> iteration{0};  //!< current number of iterations
 
@@ -114,8 +117,21 @@ class TimeCoordinator: public BaseTimeCoordinator {
     void setProperty(int intProperty, int propertyVal);
     /** set an option Flag for a the coordinator*/
     void setOptionFlag(int optionFlag, bool value);
-    /** set dynamic joining flag to true*/
-    void setDynamicJoining() { dynamicJoining = true; }
+    /** set dynamic joining flag to true; lateJoin marks a federate that joined a running federation
+    and is not set for an observer*/
+    void setDynamicJoining(bool lateJoin = false)
+    {
+        dynamicJoining = true;
+        joinedLate = lateJoin;
+    }
+    /** check if the federate joined a federation that was already running*/
+    bool hasJoinedLate() const { return joinedLate; }
+    /** get the time the federation had reached when a late federate entered executing mode, 0 if
+    it did not join late or does not depend on any other federate*/
+    Time getJoinTime() const { return joinTime; }
+    /** get the time the federates this one depends on let it reach next, or the maximum time if it
+    depends on none*/
+    Time getFederationTime() const;
 
     /** get a time Property*/
     Time getTimeProperty(int timeProperty) const;

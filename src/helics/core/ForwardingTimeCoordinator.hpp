@@ -48,6 +48,8 @@ class ForwardingTimeCoordinator: public BaseTimeCoordinator {
     void transmitTimingMessagesUpstream(ActionMessage& msg) const;
     void transmitTimingMessagesDownstream(ActionMessage& msg,
                                           GlobalFederateId skipFed = GlobalFederateId{}) const;
+    /** send the current time state to a dependent that joined after the start*/
+    void sendCurrentTime(GlobalFederateId fedID, std::int32_t responseCode) const;
 
   public:
     virtual TimeProcessingResult processTimeMessage(const ActionMessage& cmd) override;
