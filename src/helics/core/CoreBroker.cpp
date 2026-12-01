@@ -499,7 +499,9 @@ void CoreBroker::brokerRegistration(ActionMessage&& command)
     }
     auto inserted = mBrokers.insert(command.name(), no_search, command.name());
     if (!inserted) {
-        sendBrokerErrorAck(command, duplicate_broker_name_error_code);
+        if (!replaceDroppedBroker(command)) {
+            sendBrokerErrorAck(command, duplicate_broker_name_error_code);
+        }
         return;
     }
     if ((!command.source_id.isValid()) || (command.source_id == parent_broker_id)) {
@@ -556,6 +558,10 @@ void CoreBroker::brokerRegistration(ActionMessage&& command)
         if (globalDisconnect) {
             setActionFlag(brokerReply, global_disconnect_flag);
         }
+        if (dynamicFederation && currentBrokerState == BrokerState::OPERATING) {
+            // the broker joins a federation that has started
+            setActionFlag(brokerReply, dynamic_join_flag);
+        }
         transmit(route, brokerReply);
         LOG_CONNECTIONS(global_broker_id_local,
                         getIdentifier(),
@@ -564,6 +570,59 @@ void CoreBroker::brokerRegistration(ActionMessage&& command)
                                     global_brkid.baseValue(),
                                     route.baseValue()));
     }
+}
+
+bool CoreBroker::replaceDroppedBroker(ActionMessage& command)
+{
+    // a subbroker started again after it lost its connection to the root comes back under its
+    // name; it takes the place, and the id, of the one the root dropped
+    if (!isRootc || (command.source_id.isValid() && command.source_id != parent_broker_id)) {
+        return false;
+    }
+    auto brk = mBrokers.find(command.name());
+    if (brk == mBrokers.end() || brk->state != ConnectionState::DISCONNECTED || brk->_nonLocal ||
+        brk->_core != checkActionFlag(command, core_flag)) {
+        return false;
+    }
+    const bool jsonReply = checkActionFlag(command, use_json_serialization_flag);
+    brk->route = generateRouteId(jsonReply ? json_route_code : 0, routeCount++);
+    addRoute(brk->route, command.getExtraData(), command.getString(targetStringLoc));
+    brk->parent = global_broker_id_local;
+    brk->state = ConnectionState::CONNECTED;
+    brk->_route_key = true;
+    brk->_sent_disconnect_ack = false;
+    brk->_observer = checkActionFlag(command, observer_flag);
+    brk->_disable_ping = checkActionFlag(command, slow_responding_flag);
+    brk->initIterating = false;
+    routing_table[brk->global_id] = brk->route;
+
+    ActionMessage brokerReply(CMD_BROKER_ACK);
+    brokerReply.source_id = global_broker_id_local;
+    brokerReply.dest_id = brk->global_id;
+    brokerReply.name(command.name());
+    if (no_ping) {
+        setActionFlag(brokerReply, slow_responding_flag);
+    }
+    if (globalTime || asyncTime) {
+        setActionFlag(brokerReply, global_timing_flag);
+        if (asyncTime) {
+            setActionFlag(brokerReply, async_timing_flag);
+        }
+    }
+    if (globalDisconnect) {
+        setActionFlag(brokerReply, global_disconnect_flag);
+    }
+    if (dynamicFederation && getBrokerState() == BrokerState::OPERATING) {
+        setActionFlag(brokerReply, dynamic_join_flag);
+    }
+    transmit(brk->route, brokerReply);
+    LOG_CONNECTIONS(global_broker_id_local,
+                    getIdentifier(),
+                    fmt::format("broker {}({}) registered again on route {}",
+                                command.name(),
+                                brk->global_id.baseValue(),
+                                brk->route.baseValue()));
+    return true;
 }
 
 void CoreBroker::sendFedErrorAck(ActionMessage& command, std::int32_t errorCode)
@@ -896,6 +955,17 @@ void CoreBroker::processPriorityCommand(ActionMessage&& command)
                 timeoutMon->reset();
                 if (checkActionFlag(command, global_disconnect_flag)) {
                     globalDisconnect = true;
+                }
+                if (checkActionFlag(command, dynamic_join_flag) &&
+                    getBrokerState() < BrokerState::OPERATING) {
+                    // the federation started without this broker, so the counts it was to wait
+                    // for at the start no longer apply; its federates join as they come
+                    minFederateCount = 0;
+                    minBrokerCount = 0;
+                    minChildCount = 0;
+                    minLocalFederateCount = 0;
+                    minLocalBrokerCount = 0;
+                    requiredFederates.clear();
                 }
                 return;
             }
@@ -2841,10 +2911,12 @@ bool CoreBroker::waitForDisconnect(std::chrono::milliseconds msToWait) const
 void CoreBroker::processDisconnect(bool skipUnregister)
 {
     auto cBrokerState = getBrokerState();
-    if (cBrokerState >= BrokerState::TERMINATING) {
+    if (cBrokerState == BrokerState::ERRORED) {
+        // a broker that lost its parent stops in this state; finish so its process can end
+        brokerDisconnect();
+    } else if (cBrokerState >= BrokerState::TERMINATING) {
         return;
-    }
-    if (cBrokerState > BrokerState::CONFIGURED) {
+    } else if (cBrokerState > BrokerState::CONFIGURED) {
         LOG_CONNECTIONS(parent_broker_id, getIdentifier(), "||disconnecting");
         setBrokerState(BrokerState::TERMINATING);
         brokerDisconnect();
@@ -3578,19 +3650,36 @@ void CoreBroker::processError(ActionMessage& command)
         return;
     }
 
+    // a federate or core dropped already stays dropped: messages for it are dropped by its state,
+    // and back in an error state they would be routed again, between this broker and its parent
+    // for good. A core that stopped past the timeout sends its federate's error when it runs again
+    bool dropped{false};
     auto* brk = getBrokerById(GlobalBrokerId{command.source_id});
     if (brk == nullptr) {
         auto fed = mFederates.find(command.source_id);
         if (fed != mFederates.end()) {
-            fed->state = ConnectionState::ERROR_STATE;
+            dropped = (fed->state == ConnectionState::DISCONNECTED);
+            if (!dropped) {
+                fed->state = ConnectionState::ERROR_STATE;
+            }
         }
     } else {
-        brk->state = ConnectionState::ERROR_STATE;
+        dropped = (brk->state == ConnectionState::DISCONNECTED);
+        if (!dropped) {
+            brk->state = ConnectionState::ERROR_STATE;
+        }
     }
 
     switch (command.action()) {
         case CMD_LOCAL_ERROR:
         case CMD_ERROR:
+            if (dropped) {
+                LOG_CONNECTIONS(parent_broker_id,
+                                getIdentifier(),
+                                fmt::format("ignoring error from {}, already dropped",
+                                            command.source_id.baseValue()));
+                break;
+            }
             if (terminate_on_error) {
                 // upgrade the error to a global error and reprocess
                 command.setAction(CMD_GLOBAL_ERROR);

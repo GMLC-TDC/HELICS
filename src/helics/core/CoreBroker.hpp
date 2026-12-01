@@ -469,6 +469,9 @@ class CoreBroker: public Broker, public BrokerBase {
     /// @param command the original message that was sent
     /// @param errorCode the error code to reply with
     void sendBrokerErrorAck(ActionMessage& command, std::int32_t errorCode);
+    /// @brief let a broker registering under the name of a broker the root dropped take its place
+    /// @return true if the registration was taken
+    bool replaceDroppedBroker(ActionMessage& command);
     // Helper function for linking interfaces
     void linkInterfaces(ActionMessage& command);
     // Handle the registration of new federates
