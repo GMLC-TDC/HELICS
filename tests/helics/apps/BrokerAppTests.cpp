@@ -26,7 +26,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <vector>
 
 #ifndef _WIN32
-#    include <signal.h>
+#    include <csignal>
 #    include <sys/types.h>
 #endif
 
@@ -259,8 +259,8 @@ static void stopProgram(const std::string& pidFile, std::future<int>& res)
     int pid{0};
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (pid <= 0 && std::chrono::steady_clock::now() < deadline) {
-        std::ifstream in(pidFile);
-        in >> pid;
+        std::ifstream pidIn(pidFile);
+        pidIn >> pid;
         if (pid <= 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }

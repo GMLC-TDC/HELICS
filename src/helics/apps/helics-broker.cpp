@@ -136,7 +136,7 @@ int main(int argc, char* argv[])  // NOLINT
                     // the broker app removes the arguments it parses, such as the name and core
                     // type, so each broker gets its own copy
                     auto brokerArgs = cmdLine.remainArgs();
-                    helics::BrokerKeeper brkapp{brokerArgs};
+                    const helics::BrokerKeeper brkapp{brokerArgs};
                 }
                 std::cout << "broker restart in 3 seconds" << std::endl;
                 std::this_thread::sleep_for(std::chrono::seconds(1));
