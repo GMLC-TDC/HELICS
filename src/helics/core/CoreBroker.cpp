@@ -491,7 +491,9 @@ void CoreBroker::brokerRegistration(ActionMessage&& command)
     }
     auto inserted = mBrokers.insert(command.name(), no_search, command.name());
     if (!inserted) {
-        sendBrokerErrorAck(command, duplicate_broker_name_error_code);
+        if (!replaceDroppedBroker(command)) {
+            sendBrokerErrorAck(command, duplicate_broker_name_error_code);
+        }
         return;
     }
     if ((!command.source_id.isValid()) || (command.source_id == parent_broker_id)) {
@@ -556,6 +558,56 @@ void CoreBroker::brokerRegistration(ActionMessage&& command)
                                     global_brkid.baseValue(),
                                     route.baseValue()));
     }
+}
+
+bool CoreBroker::replaceDroppedBroker(ActionMessage& command)
+{
+    // a subbroker started again after it lost its connection to the root comes back under its
+    // name; it takes the place, and the id, of the one the root dropped
+    if (!isRootc || (command.source_id.isValid() && command.source_id != parent_broker_id)) {
+        return false;
+    }
+    auto brk = mBrokers.find(command.name());
+    if (brk == mBrokers.end() || brk->state != ConnectionState::DISCONNECTED || brk->_nonLocal ||
+        brk->_core != checkActionFlag(command, core_flag)) {
+        return false;
+    }
+    const bool jsonReply = checkActionFlag(command, use_json_serialization_flag);
+    brk->route = generateRouteId(jsonReply ? json_route_code : 0, routeCount++);
+    addRoute(brk->route, command.getExtraData(), command.getString(targetStringLoc));
+    brk->parent = global_broker_id_local;
+    brk->state = ConnectionState::CONNECTED;
+    brk->_route_key = true;
+    brk->_sent_disconnect_ack = false;
+    brk->_observer = checkActionFlag(command, observer_flag);
+    brk->_disable_ping = checkActionFlag(command, slow_responding_flag);
+    brk->initIterating = false;
+    routing_table[brk->global_id] = brk->route;
+
+    ActionMessage brokerReply(CMD_BROKER_ACK);
+    brokerReply.source_id = global_broker_id_local;
+    brokerReply.dest_id = brk->global_id;
+    brokerReply.name(command.name());
+    if (no_ping) {
+        setActionFlag(brokerReply, slow_responding_flag);
+    }
+    if (globalTime || asyncTime) {
+        setActionFlag(brokerReply, global_timing_flag);
+        if (asyncTime) {
+            setActionFlag(brokerReply, async_timing_flag);
+        }
+    }
+    if (globalDisconnect) {
+        setActionFlag(brokerReply, global_disconnect_flag);
+    }
+    transmit(brk->route, brokerReply);
+    LOG_CONNECTIONS(global_broker_id_local,
+                    getIdentifier(),
+                    fmt::format("broker {}({}) registered again on route {}",
+                                command.name(),
+                                brk->global_id.baseValue(),
+                                brk->route.baseValue()));
+    return true;
 }
 
 void CoreBroker::sendFedErrorAck(ActionMessage& command, std::int32_t errorCode)
