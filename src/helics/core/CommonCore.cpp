@@ -5436,9 +5436,12 @@ void CommonCore::sendDisconnect(action_message_def::action_t disconnectType)
     if (filterFed != nullptr) {
         filterFed->handleMessage(bye);
     }
-    ActionMessage disconnect(CMD_DISCONNECT);
-    disconnect.source_id = global_broker_id_local;
-    transmit(parent_route_id, disconnect);
+    // a core that was never given an id has nothing at its parent to disconnect
+    if (global_broker_id_local != parent_broker_id && global_broker_id_local.isValid()) {
+        ActionMessage disconnect(CMD_DISCONNECT);
+        disconnect.source_id = global_broker_id_local;
+        transmit(parent_route_id, disconnect);
+    }
 }
 
 bool CommonCore::checkForLocalPublication(ActionMessage& cmd)

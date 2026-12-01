@@ -163,6 +163,11 @@ route_id CoreBroker::getRoute(GlobalFederateId fedid) const
 BasicBrokerInfo* CoreBroker::getBrokerById(GlobalBrokerId brokerid)
 {
     if (isRootc) {
+        if (brokerid.baseValue() < gGlobalBrokerIdShift) {
+            // not an id the root assigned; a core or broker that never registered sends
+            // parent_broker_id, which must not be read as an index
+            return nullptr;
+        }
         auto brkNum = brokerid.localIndex();
         return (isValidIndex(brkNum, mBrokers) ? &mBrokers[brkNum] : nullptr);
     }
@@ -174,6 +179,9 @@ BasicBrokerInfo* CoreBroker::getBrokerById(GlobalBrokerId brokerid)
 const BasicBrokerInfo* CoreBroker::getBrokerById(GlobalBrokerId brokerid) const
 {
     if (isRootc) {
+        if (brokerid.baseValue() < gGlobalBrokerIdShift) {
+            return nullptr;
+        }
         auto brkNum = brokerid.localIndex();
         return (isValidIndex(brkNum, mBrokers)) ? &mBrokers[brkNum] : nullptr;
     }
