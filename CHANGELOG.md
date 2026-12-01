@@ -11,6 +11,10 @@ Everything within a major version number should be code compatible (with the exc
 
 ## Unreleased
 
+### Added
+
+- Added the broker option `--disconnect_on_lost_connection`. A broker with it handles any lost connection to a core or broker as a disconnect of the federates behind it, reentrant or not, and sends their time disconnects so the rest of the federation keeps running. A root with the option asks a subbroker to do the same.
+
 ### Changed
 
 - Replaced the bundled toml11 parser with toml++ for TOML configuration files and strings.
@@ -26,9 +30,11 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed an intermittent broker crash when an endpoint registered after a filter targeting it had closed. Closing an interface now clears its pending and reconnectable target requests.
 - Fixed data races when a federate is queried from a thread other than the one running it. The `subscriptions` query released the federate's processing lock while the federate could still be using it, and federate interface queries such as `inputs` and `publications` read the core's internal handle table from outside the core thread.
 - Fixed messages for a federate that had left from under a subbroker together with its core circling between the subbroker and the root until the federate came back, with both brokers busy passing them. A broker now drops a message for a federate it has marked disconnected, or, if it is a subbroker that has told its parent the federate left, passes it up so the root can drop it or route it to where the federate has registered again.
+- Fixed federates that depend on a federate whose core was lost after another member of the federation had left cleanly waiting for it for ever. The broker took the loss as a disconnect but sent no time disconnect for the federates of that core; it now disconnects those that are not reentrant, as `--disconnect_on_lost_connection` does.
 - Fixed a broker with steady traffic, for example realtime federates granting every period, never running its ping and timeout checks, so a core that was killed was never detected, and a root broker that had lost one connection no longer checking the others. Brokers now start a connection check once per timeout period while busy; cores are unchanged.
 - Fixed a reentrant federate whose process died and that starts again on a new core before the broker noticed the old core is gone: the rejoin failed with "Duplicate Publication names", and the later loss of the old core errored the federation. The broker now holds such a registration and pings the old core; it registers the federate once the old core is found lost (within one timeout period) or its old instance has disconnected, and refuses it as a duplicate name if the old core answers.
 - Fixed a late disconnect of a reentrant federate's earlier registration marking its new registration disconnected at the root. The root numbers each registration of a federate, sends the number in the federate acknowledgement (`CMD_FED_ACK`), and ignores a `CMD_DISCONNECT_FED` that carries the number of an earlier one; older peers send 0, which is handled as before.
+
 ## [3.7.1][] - 2026-11-22
 
 This patch adds backpressure for queued value updates, fixes broker initialization and timeout handling, and updates release builds.

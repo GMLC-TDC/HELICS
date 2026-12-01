@@ -1642,6 +1642,7 @@ Pass these options to the core or broker constructor, or to the broker executabl
   - `global` - HELICS centrally manages the time coordination; for larger federations this is likely to be slower
   - `async` - federates manage their own time with minimal coordination from HELICS (such as when using real-time simulators)
 - `--global_disconnect` - Specify that federates should wait to disconnect until the federation is completed
+- `--disconnect_on_lost_connection` - Handle a lost connection to a core or broker (a communication timeout) as a disconnect of the federates it held instead of an error, so the rest of the federation keeps running without them. Without it, a lost connection is an error for the whole federation unless all of its federates are reentrant. (This option is not available for cores)
 - `--children=` - The minimum number of child objects the broker should expect before allowing entry to the initializing state.
 - `--subbrokers=` - The minimum number of child objects the broker should expect before allowing entry to the initializing state. Same as `--children` but might be clearer in some cases with multilevel hierarchies.
 - `--local_federates=` - The minimum number of federates attached through direct child cores of this broker before allowing entry to the initializing state.
