@@ -14,6 +14,53 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <tuple>
 
 namespace helics {
+namespace {
+    std::tuple<FederateStates, MessageProcessingResult, bool>
+        processErrorMessage(const ActionMessage& cmd,
+                            TimeCoordinator* timeCoord,
+                            const FederateStates state,
+                            const bool timeGranted_mode,
+                            const GlobalFederateId localID)
+    {
+        auto newState = state;
+        auto newMode = timeGranted_mode;
+        auto proc = MessageProcessingResult::CONTINUE_PROCESSING;
+
+        if (cmd.action() == CMD_GLOBAL_ERROR || cmd.source_id == localID ||
+            cmd.source_id == parent_broker_id || cmd.source_id == gRootBrokerID ||
+            cmd.dest_id != localID) {
+            if ((state != FederateStates::FINISHED) && (state != FederateStates::TERMINATING)) {
+                if (cmd.action() != CMD_GLOBAL_ERROR) {
+                    timeCoord->localError();
+                }
+                newState = FederateStates::ERRORED;
+                proc = MessageProcessingResult::ERROR_RESULT;
+            }
+        } else {
+            bool returnable{false};
+            switch (timeCoord->processTimeMessage(cmd)) {
+                case TimeProcessingResult::DELAY_PROCESSING:
+                    returnable = true;
+                    proc = MessageProcessingResult::DELAY_MESSAGE;
+                    break;
+                case TimeProcessingResult::NOT_PROCESSED:
+                    returnable = true;
+                    proc = MessageProcessingResult::CONTINUE_PROCESSING;
+                    break;
+                default:
+                    break;
+            }
+            if ((state == FederateStates::EXECUTING) && !returnable && !timeGranted_mode) {
+                proc = timeCoord->checkTimeGrant();
+                if (returnableResult(proc)) {
+                    newMode = true;
+                }
+            }
+        }
+        return {newState, proc, newMode};
+    }
+}  // namespace
+
 std::tuple<FederateStates, MessageProcessingResult, bool>
     processCoordinatorMessage(ActionMessage& cmd,
                               TimeCoordinator* timeCoord,
@@ -274,44 +321,11 @@ std::tuple<FederateStates, MessageProcessingResult, bool>
 
         case CMD_ERROR:
         case CMD_LOCAL_ERROR:
-        case CMD_GLOBAL_ERROR:
-            if (cmd.action() == CMD_GLOBAL_ERROR || cmd.source_id == localID ||
-                cmd.source_id == parent_broker_id || cmd.source_id == gRootBrokerID ||
-                cmd.dest_id != localID) {
-                if ((state != FederateStates::FINISHED) && (state != FederateStates::TERMINATING)) {
-                    if (cmd.action() != CMD_GLOBAL_ERROR) {
-                        timeCoord->localError();
-                    }
-                    newState = FederateStates::ERRORED;
-                    proc = MessageProcessingResult::ERROR_RESULT;
-                }
-            } else {
-                switch (timeCoord->processTimeMessage(cmd)) {
-                    case TimeProcessingResult::DELAY_PROCESSING:
-                        returnable = true;
-                        proc = MessageProcessingResult::DELAY_MESSAGE;
-                        break;
-                    case TimeProcessingResult::NOT_PROCESSED:
-                        returnable = true;
-                        proc = MessageProcessingResult::CONTINUE_PROCESSING;
-                        break;
-                    default:
-                        break;
-                }
-                if (state != FederateStates::EXECUTING) {
-                    break;
-                }
-                if (returnable) {
-                    break;
-                }
-                if (!timeGranted_mode) {
-                    proc = timeCoord->checkTimeGrant();
-                    if (returnableResult(proc)) {
-                        newMode = true;
-                    }
-                }
-            }
+        case CMD_GLOBAL_ERROR: {
+            std::tie(newState, proc, newMode) =
+                processErrorMessage(cmd, timeCoord, state, timeGranted_mode, localID);
             break;
+        }
         case CMD_ADD_DEPENDENCY:
         case CMD_REMOVE_DEPENDENCY:
         case CMD_ADD_DEPENDENT:
