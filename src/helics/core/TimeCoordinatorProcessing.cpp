@@ -17,47 +17,47 @@ namespace helics {
 namespace {
     std::tuple<FederateStates, MessageProcessingResult, bool>
         processErrorMessage(const ActionMessage& cmd,
-    TimeCoordinator* timeCoord,
-    const FederateStates state,
-    const bool timeGranted_mode,
-    const GlobalFederateId localID)
+                            TimeCoordinator* timeCoord,
+                            const FederateStates state,
+                            const bool timeGranted_mode,
+                            const GlobalFederateId localID)
     {
-    auto newState = state;
-    auto newMode = timeGranted_mode;
-    auto proc = MessageProcessingResult::CONTINUE_PROCESSING;
+        auto newState = state;
+        auto newMode = timeGranted_mode;
+        auto proc = MessageProcessingResult::CONTINUE_PROCESSING;
 
-    if (cmd.action() == CMD_GLOBAL_ERROR || cmd.source_id == localID ||
-        cmd.source_id == parent_broker_id || cmd.source_id == gRootBrokerID ||
-        cmd.dest_id != localID) {
-        if ((state != FederateStates::FINISHED) && (state != FederateStates::TERMINATING)) {
-            if (cmd.action() != CMD_GLOBAL_ERROR) {
-                timeCoord->localError();
+        if (cmd.action() == CMD_GLOBAL_ERROR || cmd.source_id == localID ||
+            cmd.source_id == parent_broker_id || cmd.source_id == gRootBrokerID ||
+            cmd.dest_id != localID) {
+            if ((state != FederateStates::FINISHED) && (state != FederateStates::TERMINATING)) {
+                if (cmd.action() != CMD_GLOBAL_ERROR) {
+                    timeCoord->localError();
+                }
+                newState = FederateStates::ERRORED;
+                proc = MessageProcessingResult::ERROR_RESULT;
             }
-            newState = FederateStates::ERRORED;
-            proc = MessageProcessingResult::ERROR_RESULT;
-        }
-    } else {
-        bool returnable{false};
-        switch (timeCoord->processTimeMessage(cmd)) {
-            case TimeProcessingResult::DELAY_PROCESSING:
-                returnable = true;
-                proc = MessageProcessingResult::DELAY_MESSAGE;
-                break;
-            case TimeProcessingResult::NOT_PROCESSED:
-                returnable = true;
-                proc = MessageProcessingResult::CONTINUE_PROCESSING;
-                break;
-            default:
-                break;
-        }
-        if ((state == FederateStates::EXECUTING) && !returnable && !timeGranted_mode) {
-            proc = timeCoord->checkTimeGrant();
-            if (returnableResult(proc)) {
-                newMode = true;
+        } else {
+            bool returnable{false};
+            switch (timeCoord->processTimeMessage(cmd)) {
+                case TimeProcessingResult::DELAY_PROCESSING:
+                    returnable = true;
+                    proc = MessageProcessingResult::DELAY_MESSAGE;
+                    break;
+                case TimeProcessingResult::NOT_PROCESSED:
+                    returnable = true;
+                    proc = MessageProcessingResult::CONTINUE_PROCESSING;
+                    break;
+                default:
+                    break;
+            }
+            if ((state == FederateStates::EXECUTING) && !returnable && !timeGranted_mode) {
+                proc = timeCoord->checkTimeGrant();
+                if (returnableResult(proc)) {
+                    newMode = true;
+                }
             }
         }
-    }
-    return {newState, proc, newMode};
+        return {newState, proc, newMode};
     }
 }  // namespace
 
