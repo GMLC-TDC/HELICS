@@ -29,6 +29,7 @@ class ForwardingTimeCoordinator: public BaseTimeCoordinator {
     // the variables for time coordination
     DependencyInfo upstream;
     DependencyInfo downstream;
+    GlobalFederateId interruptedReplyFed;
     static constexpr std::int32_t mSequenceIncrement{100};
 
   protected:

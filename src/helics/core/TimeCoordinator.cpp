@@ -260,8 +260,19 @@ void TimeCoordinator::timeRequest(Time nextTime,
             time_exec = time_requested;
         }
     }
-    dependencies.resetDependentEvents(time_granted);
     ++sequenceCounter;
+    if (!globalTime && iterating == IterationRequest::NO_ITERATIONS && sendMessageFunction) {
+        for (const auto& dep : dependencies) {
+            if (dep.dependency && !dep.dependent && dep.mTimeState == TimeState::time_requested &&
+                dep.Te > std::max(dep.next, time_granted)) {
+                // Resetting the estimate below can discard the only update from a one-way peer.
+                ActionMessage refresh(CMD_REQUEST_CURRENT_TIME, mSourceId, dep.fedID);
+                refresh.counter = sequenceCounter;
+                sendMessageFunction(refresh);
+            }
+        }
+    }
+    dependencies.resetDependentEvents(time_granted);
     updateTimeFactors();
 
     if (!dependencies.empty()) {
