@@ -12,8 +12,8 @@
 
 #include "exeTestHelper.h"
 
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -23,7 +23,8 @@
 namespace {
 int runCommand(const std::string& command)
 {
-    // NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- shell parsing and redirection are required by this test helper.
+    // NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- shell parsing and redirection are
+    // required by this test helper.
     return std::system(command.c_str());
 }
 }  // namespace

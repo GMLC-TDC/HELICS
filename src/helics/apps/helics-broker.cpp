@@ -360,8 +360,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendCommand(boost::beast::http::verb::put, target, body)
-                  << '\n';
+        std::cout << connection->sendCommand(boost::beast::http::verb::put, target, body) << '\n';
     };
 
     auto post = [&connection](const std::string& target, const std::string& body) {
@@ -369,8 +368,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendCommand(boost::beast::http::verb::post, target, body)
-                  << '\n';
+        std::cout << connection->sendCommand(boost::beast::http::verb::post, target, body) << '\n';
     };
 
     auto search = [&connection](const std::string& target) {
@@ -378,8 +376,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendCommand(boost::beast::http::verb::search, target, "")
-                  << '\n';
+        std::cout << connection->sendCommand(boost::beast::http::verb::search, target, "") << '\n';
     };
 
     auto del = [&connection](const std::string& target) {
@@ -387,8 +384,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendCommand(boost::beast::http::verb::delete_, target, "")
-                  << '\n';
+        std::cout << connection->sendCommand(boost::beast::http::verb::delete_, target, "") << '\n';
     };
 
     bool cmdcont = true;
