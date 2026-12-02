@@ -102,7 +102,8 @@ bool ForwardingTimeCoordinator::updateTimeFactors()
             interruptedRecipient = dep;
         }
     }
-    const auto replyFed = interruptedRecipient ? interruptedRecipient->fedID : GlobalFederateId{};
+    const auto replyFed =
+        (interruptedRecipient != nullptr) ? interruptedRecipient->fedID : GlobalFederateId{};
     // Other dependencies can change this reply while the aggregate stays at the same time.
     if (updateDownStream || replyFed != interruptedReplyFed) {
         if (dependencies.hasDelayedDependency() && downstream.minFed.isValid()) {
