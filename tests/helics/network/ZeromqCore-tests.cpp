@@ -41,8 +41,7 @@ TEST(ZMQCore, zmqComms_broker)
     helics::zeromq::ZmqComms comm;
     comm.loadTargetInfo(host, host);
 
-    auto ctx = ZmqContextManager::getContextPointer();
-    auto& zctx = ctx->getContext();
+    auto& zctx = ZmqContextManager::getContext();
     zmq::socket_t repSocket(zctx, ZMQ_REP);
     repSocket.setsockopt(ZMQ_LINGER, 200);
     repSocket.bind(defServer);
@@ -58,10 +57,10 @@ TEST(ZMQCore, zmqComms_broker)
 
     EXPECT_GT(rxmsg.size(), 32U);
 
-    helics::ActionMessage rM(static_cast<char*>(rxmsg.data()), rxmsg.size());
-    EXPECT_TRUE(helics::isProtocolCommand(rM));
-    rM.messageID = DISCONNECT;
-    repSocket.send(rM.to_string());
+    helics::ActionMessage receivedMessage(static_cast<char*>(rxmsg.data()), rxmsg.size());
+    EXPECT_TRUE(helics::isProtocolCommand(receivedMessage));
+    receivedMessage.messageID = DISCONNECT;
+    repSocket.send(receivedMessage.to_string());
     auto connected = confut.get();
     EXPECT_TRUE(!connected);
     repSocket.close();
@@ -74,8 +73,7 @@ TEST(ZMQCore, zmqRequestSet1)
     std::this_thread::sleep_for(500ms);
     helics::zeromq::ZmqRequestSets reqset;
 
-    auto ctx = ZmqContextManager::getContextPointer();
-    auto& zctx = ctx->getContext();
+    auto& zctx = ZmqContextManager::getContext();
     zmq::socket_t repSocket1(zctx, ZMQ_REP);
     repSocket1.bind(defServer);
     zmq::socket_t repSocket2(zctx, ZMQ_REP);
@@ -87,10 +85,10 @@ TEST(ZMQCore, zmqRequestSet1)
     reqset.addRoutes(2, defRoute1);
     reqset.addRoutes(3, defRoute2);
 
-    helics::ActionMessage M(helics::CMD_IGNORE);
-    M.messageID = 1;
+    helics::ActionMessage requestMessage(helics::CMD_IGNORE);
+    requestMessage.messageID = 1;
 
-    reqset.transmit(1, M);
+    reqset.transmit(1, requestMessage);
     EXPECT_TRUE(reqset.waiting());
 
     zmq::message_t msg;
@@ -104,13 +102,16 @@ TEST(ZMQCore, zmqRequestSet1)
     EXPECT_TRUE(!reqset.waiting());
     EXPECT_EQ(msgCnt, 1);
 
-    auto M2 = reqset.getMessage();
-
-    EXPECT_TRUE(M2->action() == helics::CMD_IGNORE);
+    auto responseMessage = reqset.getMessage();
+    if (!responseMessage.has_value()) {
+        ADD_FAILURE() << "Expected a response message";
+        return;
+    }
+    EXPECT_TRUE(responseMessage->action() == helics::CMD_IGNORE);
 
     // send two messages
-    reqset.transmit(2, M);
-    reqset.transmit(2, M);
+    reqset.transmit(2, requestMessage);
+    reqset.transmit(2, requestMessage);
     EXPECT_TRUE(reqset.waiting());
 
     repSocket2.recv(msg);
@@ -140,8 +141,7 @@ TEST(ZMQCore, zmqRequestSet2)
     std::this_thread::sleep_for(500ms);
     helics::zeromq::ZmqRequestSets reqset;
 
-    auto ctx = ZmqContextManager::getContextPointer();
-    auto& zctx = ctx->getContext();
+    auto& zctx = ZmqContextManager::getContext();
     zmq::socket_t repSocket1(zctx, ZMQ_REP);
     repSocket1.bind(defServer);
     zmq::socket_t repSocket2(zctx, ZMQ_REP);
@@ -157,12 +157,12 @@ TEST(ZMQCore, zmqRequestSet2)
     reqset.addRoutes(2, defRoute1);
     reqset.addRoutes(3, defRoute2);
 
-    helics::ActionMessage M(helics::CMD_IGNORE);
-    M.messageID = 1;
+    helics::ActionMessage requestMessage(helics::CMD_IGNORE);
+    requestMessage.messageID = 1;
 
-    reqset.transmit(1, M);
-    reqset.transmit(2, M);
-    reqset.transmit(3, M);
+    reqset.transmit(1, requestMessage);
+    reqset.transmit(2, requestMessage);
+    reqset.transmit(3, requestMessage);
     zmq::message_t msg;
     repSocket1.recv(msg);
 
@@ -187,15 +187,15 @@ TEST(ZMQCore, zmqRequestSet2)
     }
     ASSERT_TRUE(!reqset.waiting());
     std::this_thread::yield();
-    reqset.transmit(1, M);
-    reqset.transmit(2, M);
-    reqset.transmit(3, M);
-    reqset.transmit(1, M);
-    reqset.transmit(2, M);
-    reqset.transmit(3, M);
-    reqset.transmit(1, M);
-    reqset.transmit(2, M);
-    reqset.transmit(3, M);
+    reqset.transmit(1, requestMessage);
+    reqset.transmit(2, requestMessage);
+    reqset.transmit(3, requestMessage);
+    reqset.transmit(1, requestMessage);
+    reqset.transmit(2, requestMessage);
+    reqset.transmit(3, requestMessage);
+    reqset.transmit(1, requestMessage);
+    reqset.transmit(2, requestMessage);
+    reqset.transmit(3, requestMessage);
     std::this_thread::yield();
     repSocket1.recv(msg);
 
@@ -243,14 +243,13 @@ TEST(ZMQCore, zmqComms_broker_test_transmit)
     helics::zeromq::ZmqComms comm;
     comm.loadTargetInfo(host, host);
 
-    auto ctx = ZmqContextManager::getContextPointer();
-    auto& zctx = ctx->getContext();
+    auto& zctx = ZmqContextManager::getContext();
     zmq::socket_t repSocket(zctx, ZMQ_REP);
     try {
         repSocket.bind(defServer);
     }
     catch (const zmq::error_t& ze) {
-        std::cerr << "error repbind (broker test transmit) " << ze.what() << std::endl;
+        std::cerr << "error repbind (broker test transmit) " << ze.what() << '\n';
         std::this_thread::sleep_for(200ms);
         GTEST_FAIL() << "Unable to bind Socket";
     }
@@ -260,7 +259,7 @@ TEST(ZMQCore, zmqComms_broker_test_transmit)
         pullSocket.bind(defRoute1);
     }
     catch (const zmq::error_t& ze) {
-        std::cerr << "error pullbind (broker test transmit)" << ze.what() << std::endl;
+        std::cerr << "error pullbind (broker test transmit)" << ze.what() << '\n';
         repSocket.close();
         std::this_thread::sleep_for(200ms);
         GTEST_FAIL() << "Unable to bind Socket";
@@ -279,8 +278,8 @@ TEST(ZMQCore, zmqComms_broker_test_transmit)
     pullSocket.recv(rxmsg);
 
     EXPECT_GT(rxmsg.size(), 32U);
-    helics::ActionMessage rM(static_cast<char*>(rxmsg.data()), rxmsg.size());
-    EXPECT_TRUE(rM.action() == helics::action_message_def::action_t::cmd_ignore);
+    helics::ActionMessage receivedMessage(static_cast<char*>(rxmsg.data()), rxmsg.size());
+    EXPECT_TRUE(receivedMessage.action() == helics::action_message_def::action_t::cmd_ignore);
     comm.disconnect();
     repSocket.close();
     pullSocket.close();
@@ -296,14 +295,13 @@ TEST(ZMQCore, zmqComms_rx)
     helics::zeromq::ZmqComms comm;
     comm.loadTargetInfo(host, host);
 
-    auto ctx = ZmqContextManager::getContextPointer();
-    auto& zctx = ctx->getContext();
+    auto& zctx = ZmqContextManager::getContext();
     zmq::socket_t repSocket(zctx, ZMQ_REP);
     try {
         repSocket.bind(defServer);
     }
     catch (const zmq::error_t& ze) {
-        std::cerr << "error repbind (zmqComms_rx_test) " << ze.what() << std::endl;
+        std::cerr << "error repbind (zmqComms_rx_test) " << ze.what() << '\n';
         std::this_thread::sleep_for(200ms);
         GTEST_FAIL() << "Unable to bind Socket";
     }
@@ -313,7 +311,7 @@ TEST(ZMQCore, zmqComms_rx)
         pullSocket.bind(defRoute1);
     }
     catch (const zmq::error_t& ze) {
-        std::cerr << "error pullbind (zmqComms_rx_test)" << ze.what() << std::endl;
+        std::cerr << "error pullbind (zmqComms_rx_test)" << ze.what() << '\n';
         repSocket.close();
         std::this_thread::sleep_for(200ms);
         GTEST_FAIL() << "Unable to bind Socket";
@@ -322,9 +320,9 @@ TEST(ZMQCore, zmqComms_rx)
     comm.setBrokerPort(23405);
     comm.setPortNumber(23407);
     comm.setName("tests");
-    comm.setCallback([&counter, &act](const helics::ActionMessage& m) {
+    comm.setCallback([&counter, &act](const helics::ActionMessage& message) {
         ++counter;
-        act = m;
+        act = message;
     });
 
     bool connected = comm.connect();
@@ -376,13 +374,13 @@ TEST(ZMQCore, zmqComm_transmit_through)
     comm2.setPortNumber(23405);
     comm.setPortNumber(23407);
 
-    comm.setCallback([&counter, &act](const helics::ActionMessage& m) {
+    comm.setCallback([&counter, &act](const helics::ActionMessage& message) {
         ++counter;
-        act = m;
+        act = message;
     });
-    comm2.setCallback([&counter2, &act2](const helics::ActionMessage& m) {
+    comm2.setCallback([&counter2, &act2](const helics::ActionMessage& message) {
         ++counter2;
-        act2 = m;
+        act2 = message;
     });
 
     bool connected = comm2.connect();
@@ -435,17 +433,17 @@ TEST(ZMQCore, zmqComm_transmit_add_route)
     guarded<helics::ActionMessage> act2;
     guarded<helics::ActionMessage> act3;
 
-    comm.setCallback([&counter, &act](const helics::ActionMessage& m) {
+    comm.setCallback([&counter, &act](const helics::ActionMessage& message) {
         ++counter;
-        act = m;
+        act = message;
     });
-    comm2.setCallback([&counter2, &act2](const helics::ActionMessage& m) {
+    comm2.setCallback([&counter2, &act2](const helics::ActionMessage& message) {
         ++counter2;
-        act2 = m;
+        act2 = message;
     });
-    comm3.setCallback([&counter3, &act3](const helics::ActionMessage& m) {
+    comm3.setCallback([&counter3, &act3](const helics::ActionMessage& message) {
         ++counter3;
-        act3 = m;
+        act3 = message;
     });
 
     bool connected = comm2.connect();
@@ -528,14 +526,13 @@ TEST(ZMQCore, zmqCore_initialization)
 
     ASSERT_TRUE(core != nullptr);
     EXPECT_TRUE(core->isConfigured());
-    auto ctx = ZmqContextManager::getContextPointer();
-    auto& zctx = ctx->getContext();
+    auto& zctx = ZmqContextManager::getContext();
     zmq::socket_t repSocket(zctx, ZMQ_REP);
     try {
         repSocket.bind(defServer);
     }
     catch (const zmq::error_t& ze) {
-        std::cerr << "error repbind (zmqCore_initialization_test) " << ze.what() << std::endl;
+        std::cerr << "error repbind (zmqCore_initialization_test) " << ze.what() << '\n';
         std::this_thread::sleep_for(200ms);
         GTEST_FAIL() << "Unable to bind Socket";
     }
@@ -545,7 +542,7 @@ TEST(ZMQCore, zmqCore_initialization)
         pullSocket.bind(defRoute1);
     }
     catch (const zmq::error_t& ze) {
-        std::cerr << "error pullbind (zmqCore_initialization_test)" << ze.what() << std::endl;
+        std::cerr << "error pullbind (zmqCore_initialization_test) " << ze.what() << '\n';
         repSocket.close();
         std::this_thread::sleep_for(200ms);
         GTEST_FAIL() << "Unable to bind Socket";
@@ -559,10 +556,10 @@ TEST(ZMQCore, zmqCore_initialization)
     pullSocket.recv(rxmsg);
 
     EXPECT_GT(rxmsg.size(), 32U);
-    helics::ActionMessage rM(static_cast<char*>(rxmsg.data()), rxmsg.size());
+    helics::ActionMessage receivedMessage(static_cast<char*>(rxmsg.data()), rxmsg.size());
 
-    EXPECT_EQ(rM.name(), "core1");
-    EXPECT_TRUE(rM.action() == helics::action_message_def::action_t::cmd_reg_broker);
+    EXPECT_EQ(receivedMessage.name(), "core1");
+    EXPECT_TRUE(receivedMessage.action() == helics::action_message_def::action_t::cmd_reg_broker);
 
     repSocket.close();
     pullSocket.close();

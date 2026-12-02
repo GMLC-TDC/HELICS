@@ -13,11 +13,20 @@
 #include "exeTestHelper.h"
 
 #include <cstdlib>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <streambuf>
 #include <string>
+
+namespace {
+int runCommand(const std::string& command)
+{
+    // NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- shell parsing and redirection are required by this test helper.
+    return std::system(command.c_str());
+}
+}  // namespace
 
 int exeTestRunner::counter = 1;
 
@@ -109,7 +118,7 @@ std::future<int> exeTestRunner::runAsync(const std::string& args) const
         return fut;
     }
     std::string rstr = exeString + " " + args;
-    return std::async(std::launch::async, [rstr]() { return system(rstr.c_str()); });
+    return std::async(std::launch::async, [rstr]() { return runCommand(rstr); });
 }
 
 int exeTestRunner::run(const std::string& args) const
@@ -118,7 +127,7 @@ int exeTestRunner::run(const std::string& args) const
         return -101;
     }
     std::string rstr = exeString + " " + args;
-    return system(rstr.c_str());
+    return runCommand(rstr);
 }
 
 std::string exeTestRunner::runCaptureOutput(const std::string& args) const
@@ -127,15 +136,16 @@ std::string exeTestRunner::runCaptureOutput(const std::string& args) const
         return "invalid executable";
     }
     std::string rstr = exeString + " " + args + " > " + outFile + " 2>&1";
-    int ret = system(rstr.c_str());
+    int ret = runCommand(rstr);
 
-    std::ifstream t(outFile);
-    std::string str((std::istreambuf_iterator<char>(t)), std::istreambuf_iterator<char>());
+    std::ifstream outputStream(outFile);
+    std::string str((std::istreambuf_iterator<char>(outputStream)),
+                    std::istreambuf_iterator<char>());
 
     str.append(exeString);
     str.append(" returned ");
     str.append(std::to_string(ret) + "\n");
-    remove(outFile.c_str());
+    static_cast<void>(std::remove(outFile.c_str()));
     return str;
 }
 
@@ -150,12 +160,13 @@ std::future<std::string> exeTestRunner::runCaptureOutputAsync(const std::string&
     std::string rstr = exeString + " " + args + " > " + outFile + " 2>&1";
     std::string oFile = outFile;
     return std::async(std::launch::async, [rstr, oFile]() {
-        int ret = system(rstr.c_str());
-        std::ifstream t(oFile);
-        std::string str((std::istreambuf_iterator<char>(t)), std::istreambuf_iterator<char>());
+        int ret = runCommand(rstr);
+        std::ifstream outputStream(oFile);
+        std::string str((std::istreambuf_iterator<char>(outputStream)),
+                        std::istreambuf_iterator<char>());
         str.append("execution returned ");
         str.append(std::to_string(ret) + "\n");
-        remove(oFile.c_str());
+        static_cast<void>(std::remove(oFile.c_str()));
         return str;
     });
 }
