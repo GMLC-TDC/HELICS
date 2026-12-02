@@ -23,9 +23,8 @@
 namespace {
 int runCommand(const std::string& command)
 {
-    // NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- shell parsing and redirection are
-    // required by this test helper.
-    return std::system(command.c_str());
+    // The test runner relies on shell parsing for arguments and captured-output redirection.
+    return std::system(command.c_str());  // NOLINT
 }
 }  // namespace
 

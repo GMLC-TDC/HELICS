@@ -133,7 +133,7 @@ int main(int argc, char* argv[])  // NOLINT
                 // I am purposely making an object that creates and destroys itself on the same line
                 // because this will run until termination so will take a while
                 {
-                    helics::BrokerKeeper brkapp{cmdLine.remainArgs()};
+                    const helics::BrokerKeeper brkapp{cmdLine.remainArgs()};
                 }
                 std::cout << "broker restart in 3 seconds\n";
                 std::this_thread::sleep_for(std::chrono::seconds(1));
