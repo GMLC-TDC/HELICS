@@ -114,15 +114,13 @@ jobs:
       matrix:
         VS2022-32bit:
           imageName: "windows-2022"
-          langArch: "x86"
-          vsArch: "Win32"
+          vsArch: "x86"
           extraFlags: "-DHELICS_DISABLE_WEBSERVER=ON"
           buildExamples: "ON"
           enablePackageBuild: "ON"
           runPackaging: "true"
         VS2026-64bit:
           imageName: "windows-2025-vs2026"
-          langArch: "x64"
           vsArch: "x64"
           extraFlags: "-DCMAKE_CXX_STANDARD=23 -DHELICS_DISABLE_C_SHARED_LIB=ON -DHELICS_DISABLE_WEBSERVER=ON -DHELICS_BUILD_APP_EXECUTABLES=OFF -DHELICS_DISABLE_ASIO=ON"
           buildExamples: "OFF"
@@ -130,7 +128,6 @@ jobs:
           runPackaging: "false"
         VS2022-64bit:
           imageName: "windows-2022"
-          langArch: "x64"
           vsArch: "x64"
           extraFlags: "-DCMAKE_CXX_STANDARD=20"
           buildExamples: "ON"
@@ -141,61 +138,16 @@ jobs:
       vmImage: $(imageName)
     variables:
       BOOST_ROOT: $(Pipeline.Workspace)/ci-libs/boost
-      BOOST_URL: https://sourceforge.net/projects/boost/files/boost/1.83.0/boost_1_83_0.tar.bz2/download
+      SCCACHE_DIR: $(Pipeline.Workspace)/sccache-dependencies
+      SCCACHE_IDLE_TIMEOUT: "0"
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
       # Bypass the tar subprocess when saving the cache on Windows.
       AZP_CACHING_CONTENT_FORMAT: Files
 
     steps:
-      # -----------------------
-      # Install dependencies
-      # -----------------------
-      - template: azure-windows-dependencies.yml
-
-      - bash: swig -version
-        condition: eq( variables['Agent.OS'], 'Windows_NT' )
-        displayName: Show swig version
-
-      # -----------------------
-      # Configure HELICS
-      # -----------------------
-      - bash: |
-          echo "BOOST_ROOT=$BOOST_ROOT"
-          echo "NUMBER_OF_PROCESSORS=$NUMBER_OF_PROCESSORS"
-          env
-        displayName: Show environment info
-      - task: CMake@1
-        inputs:
-          cmakeArgs: >-
-            -A $(vsArch) -DBOOST_INSTALL_PATH="$(BOOST_ROOT)"
-            -DHELICS_ENABLE_SUBMODULE_UPDATE=OFF -DHELICS_ENABLE_SWIG=ON
-            -DHELICS_BUILD_CXX_SHARED_LIB=ON -DHELICS_ENABLE_PACKAGE_BUILD=$(enablePackageBuild)
-            -DHELICS_BUILD_TESTS=ON -DHELICS_BUILD_EXAMPLES=$(buildExamples)
-            -DHELICS_DISABLE_VCPKG=ON -DHELICS_EMBEDDED_DEBUG_INFO=external $(extraFlags) ..
-        displayName: "Configure HELICS"
-        condition: eq( variables['Agent.OS'], 'Windows_NT' )
-
-      #  - task: CMake@1
-      #    inputs:
-      #      cmakeArgs: -DHELICS_BUILD_JAVA_INTERFACE=ON .
-      #    displayName: 'Configure Java interface'
-      #    condition: eq( variables['langArch'], 'x64' )
-
-      # -----------------------
-      # Build HELICS
-      # -----------------------
-      - bash: |
-          runner_cpus=${NUMBER_OF_PROCESSORS:-8}
-          build_jobs=$runner_cpus
-          if (( WINDOWS_BUILD_JOB_LIMIT > 0 && WINDOWS_BUILD_JOB_LIMIT < runner_cpus )); then
-            build_jobs=$WINDOWS_BUILD_JOB_LIMIT
-          fi
-          echo "Building with $build_jobs jobs on $runner_cpus logical CPUs"
-          TIMEFORMAT='Release build wall time: %3R seconds'
-          time cmake --build . --parallel "$build_jobs" --config Release
-        displayName: "Build HELICS"
-        workingDirectory: build
-        env:
-          WINDOWS_BUILD_JOB_LIMIT: "${{ parameters.windowsBuildJobLimit }}"
+      - template: azure-windows-build.yml
+        parameters:
+          buildJobLimit: ${{ parameters.windowsBuildJobLimit }}
 
       # -----------------------
       # Package HELICS
@@ -224,14 +176,17 @@ jobs:
       # -----------------------
       # Test HELICS
       # -----------------------
-      - bash: ctest --output-on-failure --timeout 440 -C Release -L "Continuous"
+      - bash: ctest --output-on-failure --no-tests=error --timeout 440 -C Release -L "Continuous"
         displayName: "Test HELICS"
         workingDirectory: build
 
       # Packaging tests
-      - bash: ctest --output-on-failure --timeout 200 -C Release -L "PackagingFast"
+      - script: |
+          call "$(VS_DEVCMD)" -no_logo -arch=$(vsArch) -host_arch=x64
+          if errorlevel 1 exit /b 1
+          ctest --output-on-failure --no-tests=error --timeout 200 -C Release -L "PackagingFast"
         displayName: "Test HELICS packaging"
         workingDirectory: build
-        condition: eq(variables['runPackaging'], 'true')
+        condition: and(succeeded(), eq(variables['runPackaging'], 'true'))
 
       # For debugging, can get build folder contents by adding PublishBuildArtifacts task and set pathtoPublish: '$(Build.SourcesDirectory)/build'
