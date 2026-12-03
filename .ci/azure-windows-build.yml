@@ -121,7 +121,7 @@ steps:
       echo Building with %BUILD_JOBS% jobs
       cmake -E time cmake --build build --parallel %BUILD_JOBS%
     env:
-      WINDOWS_BUILD_JOB_LIMIT: '${{ parameters.buildJobLimit }}'
+      WINDOWS_BUILD_JOB_LIMIT: "${{ parameters.buildJobLimit }}"
     displayName: Build HELICS
 
   - pwsh: |

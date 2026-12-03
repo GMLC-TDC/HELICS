@@ -4,8 +4,7 @@ if(NOT DEFINED ENV{HELICS_CI_COMPILER_LAUNCHER})
 endif()
 
 file(RELATIVE_PATH dependency_dir "${CMAKE_SOURCE_DIR}/ThirdParty" "${PROJECT_SOURCE_DIR}")
-if(dependency_dir STREQUAL "libzmq"
-   OR dependency_dir MATCHES "^googletest(/|$)"
+if(dependency_dir STREQUAL "libzmq" OR dependency_dir MATCHES "^googletest(/|$)"
    OR (dependency_dir STREQUAL "networking" AND NOT HELICS_DISABLE_ASIO)
 )
     set(CMAKE_C_COMPILER_LAUNCHER "$ENV{HELICS_CI_COMPILER_LAUNCHER}")
