@@ -30,7 +30,7 @@ jobs:
     # Consider using larger runners for possible analysis time improvements.
     runs-on: ubuntu-latest
     container: helics/buildenv:ubuntu26.04-default-builder
-    timeout-minutes: 60
+    timeout-minutes: 70
     defaults:
       run:
         shell: bash

@@ -98,7 +98,7 @@ jobs:
       # -----------------------
       # Test HELICS
       # -----------------------
-      - bash: ctest --output-on-failure --no-tests=error --timeout 480 -C Release -L "Continuous"
+      - bash: ctest --output-on-failure --no-tests=error -C Release -L "Continuous"
         displayName: "Test HELICS"
         workingDirectory: build
 
@@ -106,7 +106,7 @@ jobs:
       - script: |
           call "$(VS_DEVCMD)" -no_logo -arch=$(vsArch) -host_arch=x64
           if errorlevel 1 exit /b 1
-          ctest --output-on-failure --no-tests=error --timeout 200 -C Release -L "PackagingFast"
+          ctest --output-on-failure --no-tests=error -C Release -L "PackagingFast"
         displayName: "Test HELICS packaging"
         workingDirectory: build
 

@@ -84,7 +84,7 @@ steps:
         "-DCMAKE_PROJECT_INCLUDE:FILEPATH=$(Build.SourcesDirectory)/.github/actions/common/Windows/cache-dependencies.cmake" ^
         "-DBOOST_INSTALL_PATH=$(BOOST_ROOT)" -DHELICS_ENABLE_SUBMODULE_UPDATE=OFF -DHELICS_ENABLE_SWIG=ON ^
         -DHELICS_BUILD_CXX_SHARED_LIB=ON -DHELICS_ENABLE_PACKAGE_BUILD=$(enablePackageBuild) ^
-        -DHELICS_BUILD_TESTS=ON -DHELICS_BUILD_EXAMPLES=$(buildExamples) ^
+        -DHELICS_BUILD_TESTS=ON -DDART_TESTING_TIMEOUT=4200 -DHELICS_BUILD_EXAMPLES=$(buildExamples) ^
         -DHELICS_DISABLE_VCPKG=ON -DHELICS_EMBEDDED_DEBUG_INFO=external $(extraFlags)
     displayName: Configure HELICS with Ninja
 

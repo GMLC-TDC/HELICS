@@ -106,8 +106,9 @@ add_test(NAME find-package-testsB
                  ${HELICS_PACKAGE_TEST_BUILD_TYPE}
 )
 
-add_test(NAME find-package-testsC COMMAND ${CMAKE_CTEST_COMMAND} -C
-                                          ${HELICS_PACKAGE_TEST_BUILD_TYPE}
+add_test(NAME find-package-testsC
+         COMMAND ${CMAKE_CTEST_COMMAND} -C ${HELICS_PACKAGE_TEST_BUILD_TYPE} --timeout
+                 "${DART_TESTING_TIMEOUT}"
          WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/find_package_tests"
 )
 set_property(TEST find-package-testsA PROPERTY LABELS Packaging PackagingFast)
