@@ -2978,7 +2978,7 @@ static std::string brokerState(helics::Broker& root, std::string_view name)
 {
     auto state = helics::fileops::loadJsonStr(root.query(root.getIdentifier(), "current_state"));
     for (const auto& brk : state["brokers"]) {
-        if (brk["attributes"]["name"] == name) {
+        if (brk["attributes"]["name"].get<std::string>() == name) {
             return brk["state"].get<std::string>();
         }
     }
