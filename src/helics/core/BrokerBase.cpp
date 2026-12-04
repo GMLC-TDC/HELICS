@@ -250,6 +250,10 @@ std::shared_ptr<helicsCLI11App> BrokerBase::generateBaseCLI()
                    terminate_on_error,
                    "specify that a broker should cause the federation to terminate on an error");
     hApp->add_flag(
+        "--disconnect_on_lost_connection",
+        disconnectOnLostConnection,
+        "specify that a broker should handle a lost connection to a core or broker as a disconnect of its federates instead of an error, so the rest of the federation keeps running (ignored in cores)");
+    hApp->add_flag(
         "--error_on_unmatched",
         errorOnUnmatchedConnections,
         "set the broker to terminate the cosimulation if there are unmatched connections");
@@ -912,6 +916,9 @@ void BrokerBase::queueProcessingLoop()
 
     global_broker_id_local = global_id.load();
     int messagesSinceLastTick = 0;
+#ifndef DISABLE_TICK
+    auto lastConnectionCheck = std::chrono::steady_clock::now();
+#endif
     auto logDump = [&, this]() {
         if (!dumpMessages.empty()) {
             for (auto& act : dumpMessages) {
@@ -976,12 +983,17 @@ void BrokerBase::queueProcessingLoop()
                     break;
                 }
 #ifndef DISABLE_TICK
-                if (messagesSinceLastTick == 0) {
+                // traffic from some connections does not show that all of them are alive,
+                // so the connection checks still run once per timeout period when busy
+                if (messagesSinceLastTick == 0 ||
+                    std::chrono::steady_clock::now() - lastConnectionCheck >= timeout.to_ms()) {
+                    lastConnectionCheck = std::chrono::steady_clock::now();
                     command.messageID =
                         forwardingReasons | static_cast<uint32_t>(TickForwardingReasons::NO_COMMS);
                     processCommand(std::move(command));
                 } else if (forwardTick) {
                     command.messageID = forwardingReasons;
+                    processCommand(std::move(command));
                 }
 #endif
                 messagesSinceLastTick = 0;
