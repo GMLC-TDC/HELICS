@@ -160,9 +160,49 @@ route_id CoreBroker::getRoute(GlobalFederateId fedid) const
                                           parent_route_id;  // zero is the default route
 }
 
+bool CoreBroker::dropForDisconnectedDestination(const ActionMessage& command)
+{
+    if (command.dest_id.isFederate()) {
+        auto fed = mFederates.find(command.dest_id);
+        if (fed == mFederates.end() || fed->state != ConnectionState::DISCONNECTED) {
+            return false;
+        }
+        if (!isRootc && fed->disconnectSentUp) {
+            // the higher brokers know it left this broker; the root drops it, or routes it to
+            // where the federate has registered again
+            transmit(parent_route_id, command);
+            return true;
+        }
+    } else if (command.action() == CMD_PING && command.dest_id.isBroker() &&
+               command.dest_id != global_broker_id_local) {
+        // a ping to a core or broker that has left gets no reply anyway; the sender's timeout
+        // handles it
+        const auto* brk = getBrokerById(GlobalBrokerId(command.dest_id));
+        if (brk == nullptr || brk->state != ConnectionState::DISCONNECTED) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    // nothing would take it; a broker with no route left for the destination sends the message
+    // to its parent, which routes it straight back down if it has not been told the destination
+    // left
+    LOG_DEBUG_MESSAGES(global_broker_id_local,
+                       getIdentifier(),
+                       fmt::format("dropping {}, {} has disconnected",
+                                   prettyPrintString(command),
+                                   command.dest_id.baseValue()));
+    return true;
+}
+
 BasicBrokerInfo* CoreBroker::getBrokerById(GlobalBrokerId brokerid)
 {
     if (isRootc) {
+        if (brokerid.baseValue() < gGlobalBrokerIdShift) {
+            // not an id the root assigned; a core or broker that never registered sends
+            // parent_broker_id, which must not be read as an index
+            return nullptr;
+        }
         auto brkNum = brokerid.localIndex();
         return (isValidIndex(brkNum, mBrokers) ? &mBrokers[brkNum] : nullptr);
     }
@@ -174,6 +214,9 @@ BasicBrokerInfo* CoreBroker::getBrokerById(GlobalBrokerId brokerid)
 const BasicBrokerInfo* CoreBroker::getBrokerById(GlobalBrokerId brokerid) const
 {
     if (isRootc) {
+        if (brokerid.baseValue() < gGlobalBrokerIdShift) {
+            return nullptr;
+        }
         auto brkNum = brokerid.localIndex();
         return (isValidIndex(brkNum, mBrokers)) ? &mBrokers[brkNum] : nullptr;
     }
@@ -582,9 +625,28 @@ void CoreBroker::fedRegistration(ActionMessage&& command)
         auto fedLoc = mFederates.find(fedName);
         if (fedLoc != mFederates.end()) {
             if (fedLoc->reentrant) {
+                if (fedLoc->state < ConnectionState::ERROR_STATE &&
+                    fedLoc->parent != GlobalBrokerId(command.source_id)) {
+                    // it registers again before its old connection was found to be lost
+                    auto* oldCore = getBrokerById(fedLoc->parent);
+                    if (oldCore != nullptr && oldCore->_core) {
+                        if (oldCore->state >= ConnectionState::ERROR_STATE) {
+                            dropReplacedFederate(*fedLoc);
+                        } else if (isTimerRunning() && !oldCore->_disable_ping) {
+                            holdRejoin(*oldCore, std::move(command));
+                            return;
+                        }
+                    }
+                }
                 fedLoc->route = getRoute(command.source_id);
                 fedLoc->parent = command.source_id;
                 fedLoc->state = ConnectionState::CONNECTED;
+                fedLoc->disconnectSentUp = false;
+                // the root broker numbers it the same way, a broker below takes the number
+                // from the acknowledgement
+                if (++fedLoc->registration == 0) {
+                    fedLoc->registration = 1;
+                }
                 newFed = false;
             } else {
                 sendFedErrorAck(command, duplicate_federate_name_error_code);
@@ -641,9 +703,12 @@ void CoreBroker::fedRegistration(ActionMessage&& command)
             delayTransmitQueue.push(command);
         }
     } else {
-        auto route_id = newFed ? mFederates.back().route : mFederates.find(fedName)->route;
-        auto global_fedid =
-            newFed ? mFederates.back().global_id : mFederates.find(fedName)->global_id;
+        auto& fedInfo = newFed ? mFederates.back() : *mFederates.find(fedName);
+        auto route_id = fedInfo.route;
+        auto global_fedid = fedInfo.global_id;
+        if (fedInfo.registration == 0) {
+            fedInfo.registration = 1;
+        }
         auto res = routing_table.emplace(global_fedid, route_id);
         if (!res.second && !newFed) {
             res.first->second = route_id;
@@ -655,6 +720,7 @@ void CoreBroker::fedRegistration(ActionMessage&& command)
         fedReply.source_id = global_broker_id_local;
         fedReply.dest_id = global_fedid;
         fedReply.name(fedName);
+        fedReply.counter = fedInfo.registration;
         if (resetInit && !dynamicFed) {
             resetChildInitReadiness(GlobalBrokerId{command.source_id});
             setActionFlag(fedReply, reset_init_flag);
@@ -754,6 +820,9 @@ void CoreBroker::processPriorityCommand(ActionMessage&& command)
                     fed->global_id = command.dest_id;
                     mFederates.addSearchTerm(command.dest_id, fed->name);
                 }
+                if (!checkActionFlag(command, error_flag)) {
+                    fed->registration = command.counter;
+                }
                 transmit(route, command);
                 routing_table.emplace(fed->global_id, route);
                 if (enable_profiling) {
@@ -768,6 +837,7 @@ void CoreBroker::processPriorityCommand(ActionMessage&& command)
                 mFederates.insert(command.name(), command.dest_id, command.name());
                 mFederates.back().route = getRoute(command.source_id);
                 mFederates.back().global_id = command.dest_id;
+                mFederates.back().registration = command.counter;
                 routing_table.emplace(fed->global_id, mFederates.back().route);
                 // it also means we don't forward it
             }
@@ -1118,13 +1188,18 @@ void CoreBroker::processCommand(ActionMessage&& command)
                           prettyPrintString(command),
                           command.source_id.baseValue(),
                           command.dest_id.baseValue()));
+    if (dropForDisconnectedDestination(command)) {
+        return;
+    }
     switch (command.action()) {
         case CMD_IGNORE:
         case CMD_PROTOCOL:
             break;
 
         case CMD_TICK:
-            if (getBrokerState() == BrokerState::OPERATING) {
+            if (getBrokerState() == BrokerState::OPERATING &&
+                (isReasonForTick(command.messageID, TickForwardingReasons::NO_COMMS) ||
+                 isReasonForTick(command.messageID, TickForwardingReasons::PING_RESPONSE))) {
                 timeoutMon->tick(this);
                 LOG_SUMMARY(global_broker_id_local, getIdentifier(), " broker tick");
             }
@@ -1136,6 +1211,19 @@ void CoreBroker::processCommand(ActionMessage&& command)
                 pngrep.dest_id = command.source_id;
                 pngrep.source_id = global_broker_id_local;
                 routeMessage(pngrep);
+            } else if (isRootc && command.source_id == global_broker_id_local) {
+                // a ping of the root's own is routed from here at most once: one that comes back
+                // was sent up by a broker below with no route for it, as an older subbroker does
+                // for a core that has left it, and sending it down again would repeat that
+                if (command.counter > 0) {
+                    LOG_DEBUG_MESSAGES(global_broker_id_local,
+                                       getIdentifier(),
+                                       fmt::format("dropping a returned ping to {}",
+                                                   command.dest_id.baseValue()));
+                    break;
+                }
+                command.counter = 1;
+                routeMessage(command);
             } else {
                 routeMessage(command);
             }
@@ -1154,6 +1242,7 @@ void CoreBroker::processCommand(ActionMessage&& command)
         case CMD_PING_REPLY:
             if (command.dest_id == global_broker_id_local) {
                 timeoutMon->pingReply(command, this);
+                refuseHeldRejoins(GlobalBrokerId(command.source_id));
             } else {
                 routeMessage(command);
             }
@@ -1165,7 +1254,16 @@ void CoreBroker::processCommand(ActionMessage&& command)
                         getIdentifier(),
                         "disconnecting from check connections");
             break;
-        case CMD_CONNECTION_ERROR:
+        case CMD_CONNECTION_ERROR: {
+            bool fromOlderBroker{false};
+            if (isRootc && command.dest_id == parent_broker_id) {
+                // a subbroker without the decision below passes a loss it found, or one the root
+                // asked it about, up this way; it does not know the federates are reentrant, so
+                // the root takes it as an error as it did before
+                command.dest_id = global_broker_id_local;
+                setActionFlag(command, error_flag);
+                fromOlderBroker = true;
+            }
             // if anyone else as has terminated assume they finalized and the connection was
             // lost
             if (command.dest_id == global_broker_id_local) {
@@ -1182,20 +1280,73 @@ void CoreBroker::processCommand(ActionMessage&& command)
                         break;
                     }
                 }
+                auto* lost = getBrokerById(GlobalBrokerId(command.source_id));
+                if (lost != nullptr && releaseHeldRejoins(*lost)) {
+                    ignore = true;
+                }
                 if (ignore) {
+                    if (!isRootc && lost != nullptr && getBrokerState() == BrokerState::OPERATING) {
+                        // a higher broker that asks about it may not know it is gone
+                        ActionMessage gone(lost->_core ? CMD_DISCONNECT_CORE :
+                                                         CMD_DISCONNECT_BROKER);
+                        gone.source_id = lost->global_id;
+                        gone.dest_id = parent_broker_id;
+                        transmit(parent_route_id, gone);
+                    }
                     break;
                 }
-                if (partDisconnected) {  // we are going to assume it disconnected just assume
-                                         // broker even though it may be a core, there
-                    // probably isn't any difference for this purpose
+                // set when a lower broker has already found the loss to be an error
+                const bool lostError = checkActionFlag(command, error_flag);
+                // set when a higher broker asks for the loss to be handled as a disconnect
+                const bool disconnectLost =
+                    disconnectOnLostConnection || checkActionFlag(command, indicator_flag);
+                if (disconnectLost && !fromOlderBroker && lost != nullptr && lost->_nonLocal) {
+                    // the broker it is connected through knows its federates
+                    clearActionFlag(command, error_flag);
+                    setActionFlag(command, indicator_flag);
+                    command.dest_id = lost->parent;
+                    transmit(lost->route, command);
+                    break;
+                }
+                if (!lostError && !partDisconnected && lost != nullptr && lost->_nonLocal) {
+                    // only the broker it is connected through knows which federates it had
+                    command.dest_id = lost->parent;
+                    transmit(lost->route, command);
+                    break;
+                }
+                // a reentrant federate can rejoin later so losing it is not an error, and a core
+                // that holds no federate takes nothing with it
+                // an older subbroker that sent the loss back cannot disconnect the federates
+                // behind it, and the root does not know them, so that is an error as before
+                if ((disconnectLost && !fromOlderBroker) ||
+                    (!lostError &&
+                     (partDisconnected ||
+                      hasOnlyReentrantFederates(GlobalBrokerId(command.source_id)) ||
+                      isCoreWithoutFederates(lost)))) {
+                    // we are going to assume it disconnected just assume broker even though it
+                    // may be a core, there probably isn't any difference for this purpose
                     LOG_CONNECTIONS(global_broker_id_local,
                                     getIdentifier(),
                                     fmt::format("disconnecting {} from communication timeout",
                                                 command.source_id.baseValue()));
-                    command.setAction(CMD_DISCONNECT);
-                    command.dest_id = parent_broker_id;
-                    setActionFlag(command, error_flag);
-                    processDisconnectCommand(command);
+                    if (lost != nullptr) {
+                        if (disconnectLost) {
+                            disconnectLostFederates(lost->global_id);
+                        } else if (partDisconnected &&
+                                   !hasOnlyReentrantFederates(lost->global_id)) {
+                            // after another member has left the loss is taken as one that
+                            // finished without its disconnect getting through; the federates
+                            // that cannot come back are disconnected for the others, so they do
+                            // not wait for them for ever
+                            disconnectLostFederates(lost->global_id, false);
+                        }
+                        disconnectLostBroker(*lost);
+                    } else {
+                        command.setAction(CMD_DISCONNECT);
+                        command.dest_id = parent_broker_id;
+                        setActionFlag(command, error_flag);
+                        processDisconnectCommand(command);
+                    }
                 } else {
                     if (isRootc) {
                         const std::string lcom =
@@ -1211,14 +1362,15 @@ void CoreBroker::processCommand(ActionMessage&& command)
                         // what is needed for now
                     } else {
                         // pass it up the chain let the root deal with it
-                        command.dest_id = parent_broker_id;
+                        setActionFlag(command, error_flag);
+                        command.dest_id = higher_broker_id;
                         transmit(parent_route_id, command);
                     }
                 }
             } else {
                 routeMessage(command);
             }
-            break;
+        } break;
         case CMD_INIT:
         case CMD_INIT_NOT_READY:
         case CMD_INIT_GRANT:
@@ -1319,6 +1471,17 @@ void CoreBroker::processCommand(ActionMessage&& command)
         case CMD_DISCONNECT_FED: {
             auto fed = mFederates.find(command.source_id);
             if (fed != mFederates.end()) {
+                if (command.counter != 0 && fed->registration != 0 &&
+                    command.counter != fed->registration) {
+                    // it is about a registration the federate has replaced since
+                    LOG_CONNECTIONS(
+                        global_broker_id_local,
+                        getIdentifier(),
+                        fmt::format("ignoring a disconnect from an earlier registration "
+                                    "of federate {}",
+                                    fed->name));
+                    break;
+                }
                 fed->state = ConnectionState::DISCONNECTED;
                 if (fed->reentrant) {
                     // for reentrant federates the interface can be recreated later so needs to be
@@ -1327,12 +1490,19 @@ void CoreBroker::processCommand(ActionMessage&& command)
                 }
             }
             if (!isRootc) {
+                if (fed != mFederates.end()) {
+                    fed->disconnectSentUp = true;
+                }
                 transmit(parent_route_id, command);
             } else if (getBrokerState() < BrokerState::OPERATING) {
                 command.setAction(CMD_BROADCAST_DISCONNECT);
                 broadcast(command);
                 unknownHandles.clearFederateUnknowns(command.source_id);
+            } else if (checkActionFlag(command, error_flag)) {
+                // a lower broker lost the connection to this federate
+                sendLostFederateDisconnect(command.source_id);
             }
+            registerFreedRejoins();
         } break;
         case CMD_STOP:
             if ((getAllConnectionState() <
@@ -1781,9 +1951,9 @@ void CoreBroker::processBrokerConfigureCommands(ActionMessage& cmd)
             setLoggingFile(cmd.payload.to_string());
             break;
         case REQUEST_TICK_FORWARDING:
-            if (checkActionFlag(cmd, indicator_flag)) {
-                setTickForwarding(TickForwardingReasons::PING_RESPONSE, true);
-            }
+            // the timeout monitor sends this without the flag once all ping replies are in
+            setTickForwarding(TickForwardingReasons::PING_RESPONSE,
+                              checkActionFlag(cmd, indicator_flag));
             break;
         default:
             break;
@@ -3420,6 +3590,7 @@ void CoreBroker::processBrokerDisconnect(ActionMessage& command, BasicBrokerInfo
                                     brk->name,
                                     command.source_id.baseValue()));
         disconnectBroker(*brk);
+        registerFreedRejoins();
     }
 
     if ((getAllConnectionState() >= ConnectionState::DISCONNECTED)) {
@@ -3572,12 +3743,117 @@ void CoreBroker::markAsDisconnected(GlobalBrokerId brkid)
 
         if (fed.parent == brkid) {
             if (fed.state != ConnectionState::ERROR_STATE) {
+                if (fed.state < ConnectionState::DISCONNECTED && isRootc && !fed.reentrant &&
+                    !fed.observer && getBrokerState() == BrokerState::OPERATING) {
+                    // the root learns of it only now that its broker or core leaves: either it
+                    // left with its core, and its dependents already have its time disconnect, or
+                    // it was lost under a subbroker that dropped its core without telling the
+                    // root (an older subbroker does), and they would wait for it for ever. A
+                    // second time disconnect is ignored, so it is sent in both cases
+                    LOG_CONNECTIONS(global_broker_id_local,
+                                    getIdentifier(),
+                                    fmt::format("federate {} left with {}, sending its time "
+                                                "disconnect",
+                                                fed.name,
+                                                brkid.baseValue()));
+                    sendLostFederateDisconnect(fed.global_id);
+                }
                 fed.state = ConnectionState::DISCONNECTED;
                 if (fed.reentrant) {
                     handles.removeFederateHandles(fed.global_id);
                 }
             }
         }
+    }
+}
+
+bool CoreBroker::isCoreWithoutFederates(const BasicBrokerInfo* brk) const
+{
+    // before the federation runs a core may still be about to register its federate
+    if (brk == nullptr || !brk->_core || getBrokerState() != BrokerState::OPERATING) {
+        return false;
+    }
+    return std::ranges::none_of(mFederates, [&brk](const auto& fed) {
+        return fed.parent == brk->global_id && fed.state < ConnectionState::ERROR_STATE;
+    });
+}
+
+std::vector<GlobalBrokerId> CoreBroker::brokerAndBelow(GlobalBrokerId brkid) const
+{
+    std::vector<GlobalBrokerId> ids{brkid};
+    for (std::size_t ii = 0; ii < ids.size(); ++ii) {
+        for (const auto& brk : mBrokers) {
+            if (brk.parent == ids[ii] && brk.global_id != ids[ii]) {
+                ids.push_back(brk.global_id);
+            }
+        }
+    }
+    return ids;
+}
+
+bool CoreBroker::hasOnlyReentrantFederates(GlobalBrokerId brkid) const
+{
+    const auto ids = brokerAndBelow(brkid);
+    bool found{false};
+    for (const auto& fed : mFederates) {
+        if (fed.state >= ConnectionState::ERROR_STATE ||
+            std::find(ids.begin(), ids.end(), fed.parent) == ids.end()) {
+            continue;
+        }
+        if (!fed.reentrant) {
+            return false;
+        }
+        found = true;
+    }
+    return found;
+}
+
+void CoreBroker::disconnectLostFederates(GlobalBrokerId brkid, bool reentrantToo)
+{
+    const auto ids = brokerAndBelow(brkid);
+    std::vector<GlobalFederateId> lostFeds;
+    for (size_t ii = 0; ii < mFederates.size(); ++ii) {  // NOLINT
+        auto& fed = mFederates[ii];
+        if (fed.state < ConnectionState::ERROR_STATE && (reentrantToo || !fed.reentrant) &&
+            std::find(ids.begin(), ids.end(), fed.parent) != ids.end()) {
+            fed.state = ConnectionState::DISCONNECTED;
+            lostFeds.push_back(fed.global_id);
+        }
+    }
+    for (const auto fedid : lostFeds) {
+        LOG_CONNECTIONS(global_broker_id_local,
+                        getIdentifier(),
+                        fmt::format("disconnecting federate {} of lost connection {}",
+                                    fedid.baseValue(),
+                                    brkid.baseValue()));
+        if (isRootc) {
+            sendLostFederateDisconnect(fedid);
+        } else {
+            // only the root knows all the federates that may depend on it
+            ActionMessage disFed(CMD_DISCONNECT_FED);
+            disFed.source_id = fedid;
+            disFed.dest_id = parent_broker_id;
+            setActionFlag(disFed, error_flag);
+            auto fed = mFederates.find(fedid);
+            if (fed != mFederates.end()) {
+                disFed.counter = fed->registration;
+                // the higher brokers know it left, so messages for it go up from here
+                fed->disconnectSentUp = true;
+            }
+            transmit(parent_route_id, disFed);
+        }
+    }
+}
+
+void CoreBroker::sendLostFederateDisconnect(GlobalFederateId fedid)
+{
+    // the lost federate cannot send its own time disconnect, so its dependents would wait for it
+    for (const auto& fed : mFederates) {
+        if (fed.global_id == fedid || fed.state >= ConnectionState::ERROR_STATE) {
+            continue;
+        }
+        const ActionMessage dis(CMD_DISCONNECT, fedid, fed.global_id);
+        transmit(fed.route, dis);
     }
 }
 
@@ -3600,6 +3876,135 @@ void CoreBroker::disconnectBroker(BasicBrokerInfo& brk)
             }
         }
     }
+}
+
+void CoreBroker::disconnectLostBroker(BasicBrokerInfo& brk)
+{
+    const bool operating = getBrokerState() == BrokerState::OPERATING;
+    const auto lostId = brk.global_id;
+    const bool lostCore = brk._core;
+    ActionMessage dis(CMD_DISCONNECT);
+    dis.source_id = lostId;
+    dis.dest_id = parent_broker_id;
+    setActionFlag(dis, error_flag);
+    processDisconnectCommand(dis);
+    if (!isRootc && operating) {
+        // higher brokers still see it as connected otherwise
+        ActionMessage lost(lostCore ? CMD_DISCONNECT_CORE : CMD_DISCONNECT_BROKER);
+        lost.source_id = lostId;
+        lost.dest_id = parent_broker_id;
+        transmit(parent_route_id, lost);
+    }
+}
+
+void CoreBroker::holdRejoin(BasicBrokerInfo& oldCore, ActionMessage&& command)
+{
+    LOG_CONNECTIONS(global_broker_id_local,
+                    getIdentifier(),
+                    fmt::format("federate {} registered again, checking its connection through {}",
+                                command.name(),
+                                oldCore.global_id.baseValue()));
+    heldRejoins.emplace_back(oldCore.global_id, std::move(command));
+    timeoutMon->pingConnection(this, oldCore);
+}
+
+void CoreBroker::refuseHeldRejoins(GlobalBrokerId coreId)
+{
+    // a disconnect may have come in before the reply
+    registerFreedRejoins();
+    auto held = heldRejoins.begin();
+    while (held != heldRejoins.end()) {
+        if (held->first != coreId) {
+            ++held;
+            continue;
+        }
+        LOG_WARNING(global_broker_id_local,
+                    getIdentifier(),
+                    fmt::format("federate {} is still connected through {}, refusing to register "
+                                "it again",
+                                held->second.name(),
+                                coreId.baseValue()));
+        sendFedErrorAck(held->second, duplicate_federate_name_error_code);
+        held = heldRejoins.erase(held);
+    }
+}
+
+void CoreBroker::registerFreedRejoins()
+{
+    std::vector<ActionMessage> rejoins;
+    auto held = heldRejoins.begin();
+    while (held != heldRejoins.end()) {
+        auto fed = mFederates.find(held->second.name());
+        if (fed == mFederates.end() || fed->state >= ConnectionState::ERROR_STATE ||
+            fed->parent != held->first) {
+            rejoins.push_back(std::move(held->second));
+            held = heldRejoins.erase(held);
+        } else {
+            ++held;
+        }
+    }
+    for (auto& rejoin : rejoins) {
+        fedRegistration(std::move(rejoin));
+    }
+}
+
+bool CoreBroker::releaseHeldRejoins(BasicBrokerInfo& lost)
+{
+    std::vector<ActionMessage> rejoins;
+    auto held = heldRejoins.begin();
+    while (held != heldRejoins.end()) {
+        if (held->first == lost.global_id) {
+            rejoins.push_back(std::move(held->second));
+            held = heldRejoins.erase(held);
+        } else {
+            ++held;
+        }
+    }
+    if (rejoins.empty()) {
+        return false;
+    }
+    for (const auto& rejoin : rejoins) {
+        auto fed = mFederates.find(rejoin.name());
+        if (fed != mFederates.end() && fed->state < ConnectionState::ERROR_STATE &&
+            fed->parent == lost.global_id) {
+            dropReplacedFederate(*fed);
+        }
+    }
+    for (auto& rejoin : rejoins) {
+        fedRegistration(std::move(rejoin));
+    }
+    return lost.state >= ConnectionState::ERROR_STATE;
+}
+
+void CoreBroker::dropReplacedFederate(BasicFedInfo& fed)
+{
+    LOG_CONNECTIONS(global_broker_id_local,
+                    getIdentifier(),
+                    fmt::format("federate {} registered again, dropping its connection through {}",
+                                fed.name,
+                                fed.parent.baseValue()));
+    fed.state = ConnectionState::DISCONNECTED;
+    handles.removeFederateHandles(fed.global_id);
+    if (!isRootc) {
+        // higher brokers hold its interfaces too
+        ActionMessage disFed(CMD_DISCONNECT_FED);
+        disFed.source_id = fed.global_id;
+        disFed.dest_id = parent_broker_id;
+        disFed.counter = fed.registration;
+        transmit(parent_route_id, disFed);
+        fed.disconnectSentUp = true;
+    }
+    auto* brk = getBrokerById(fed.parent);
+    if (brk == nullptr || !brk->_core || brk->state >= ConnectionState::ERROR_STATE) {
+        return;
+    }
+    for (const auto& other : mFederates) {
+        if (other.parent == brk->global_id && other.state < ConnectionState::ERROR_STATE) {
+            return;
+        }
+    }
+    // nothing is left on the old core, so it is gone as well
+    disconnectLostBroker(*brk);
 }
 
 void CoreBroker::setLoggingLevel(int logLevel)
@@ -4302,7 +4707,7 @@ void CoreBroker::processQueryCommand(ActionMessage& cmd)
         case CMD_QUERY_REPLY_ORDERED:
             if (cmd.dest_id == global_broker_id_local) {
                 processQueryResponse(cmd);
-            } else {
+            } else if (!dropForDisconnectedDestination(cmd)) {
                 transmit(getRoute(cmd.dest_id), cmd);
             }
             break;
@@ -4645,7 +5050,7 @@ void CoreBroker::processCommandInstruction(ActionMessage& message)
                 }
             }
         }
-    } else {
+    } else if (!dropForDisconnectedDestination(message)) {
         transmit(getRoute(message.dest_id), std::move(message));
     }
 }
