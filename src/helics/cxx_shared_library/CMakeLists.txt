@@ -70,11 +70,9 @@ add_custom_command(
         "-DHELICS_LIBRARY_SOURCE_DIR=${HELICS_LIBRARY_SOURCE_DIR}"
         "-DHELICS_SOURCE_DIR=${HELICS_SOURCE_DIR}" "-DHELICS_BINARY_DIR=${HELICS_BINARY_DIR}"
         "-DHELICS_BUILD_APP_LIBRARY=${HELICS_BUILD_APP_LIBRARY}"
-        "-DHELICS_DISABLE_C_SHARED_LIB=${HELICS_DISABLE_C_SHARED_LIB}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/collect_cxx_shared_headers.cmake"
-    DEPENDS ${helics_cxx_source_headers}
-            collect_cxx_shared_headers.cmake
-            cxx_file_list.cmake
+        "-DHELICS_DISABLE_C_SHARED_LIB=${HELICS_DISABLE_C_SHARED_LIB}" -P
+        "${CMAKE_CURRENT_SOURCE_DIR}/collect_cxx_shared_headers.cmake"
+    DEPENDS ${helics_cxx_source_headers} collect_cxx_shared_headers.cmake cxx_file_list.cmake
     COMMENT "Staging public headers for the HELICS C++ shared library"
     VERBATIM
 )
