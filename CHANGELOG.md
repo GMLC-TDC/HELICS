@@ -19,6 +19,7 @@ Everything within a major version number should be code compatible (with the exc
 
 ### Fixed
 
+- Fixed a build-order error when compiling against the C++ shared library with Ninja.
 - Fixed a timing deadlock when a federate receives both values and delayed messages across cores (#2524).
 - Corrected query names, response types, and usage examples in the query guide. A system test now checks the guide against a running federation.
 - Federate TOML configuration files now support `[core]` and `[broker]` sections, matching JSON configuration files.
