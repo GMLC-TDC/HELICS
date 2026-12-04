@@ -44,8 +44,8 @@ runs:
       if: steps.sccache.outcome == 'success'
       shell: bash
       env:
-        SCCACHE_GHA_ENABLED: 'true'
-        SCCACHE_IDLE_TIMEOUT: '0'
+        SCCACHE_GHA_ENABLED: "true"
+        SCCACHE_IDLE_TIMEOUT: "0"
       run: |
         if sccache --start-server >/dev/null 2>&1; then
           {
