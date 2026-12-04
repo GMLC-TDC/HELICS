@@ -61,6 +61,10 @@ struct BasicFedInfo {
     bool observer{false};  //!, indicator that the federate is an observer only
     bool dynamic{false};  //!< indicator that the federate joined dynamically
     bool reentrant{false};  //!< indicator that the federate can be reentrant
+    /// the higher brokers were told this broker has the federate disconnected
+    bool disconnectSentUp{false};
+    /// which registration of a reentrant federate this is, set by the root broker, 0 if unknown
+    std::uint16_t registration{0};
     explicit BasicFedInfo(std::string_view fedname): name(fedname) {}
 };
 
@@ -140,6 +144,8 @@ class CoreBroker: public Broker, public BrokerBase {
     std::deque<std::pair<int32_t, decltype(std::chrono::steady_clock::now())>> queryTimeouts;
 
     std::vector<ActionMessage> earlyMessages;  //!< list of messages that came before connection
+    /// registrations of reentrant federates waiting to learn whether their old core is gone
+    std::vector<std::pair<GlobalBrokerId, ActionMessage>> heldRejoins;
     gmlc::concurrency::TriggerVariable disconnection;  //!< controller for the disconnection process
     /// class to handle timeouts and disconnection notices
     std::unique_ptr<TimeoutMonitor> timeoutMon;
@@ -362,12 +368,49 @@ class CoreBroker: public Broker, public BrokerBase {
     void disconnectTiming(ActionMessage& command);
     /** processBrokerDisconnect  */
     void processBrokerDisconnect(ActionMessage& command, BasicBrokerInfo* brk);
+    /** handle a lost broker or core as a disconnect and tell the higher brokers*/
+    void disconnectLostBroker(BasicBrokerInfo& brk);
+    /** tell the parent about every connection of this broker that is gone*/
+    void reportDisconnectedChildren();
+    /** check if a subbroker had connections and all of them are gone*/
+    bool isEmptySubbroker(const BasicBrokerInfo& brk) const;
+    /** disconnect the empty subbrokers once nothing else is connected; returns true if any were
+    disconnected*/
+    bool releaseEmptySubbrokers();
+    /** tell the other federates that the federates of a lost broker or core are gone*/
+    void disconnectLostFederates(GlobalBrokerId brkid, bool reentrantToo = true);
+    /** send a time disconnect for a lost federate to every other federate*/
+    void sendLostFederateDisconnect(GlobalFederateId fedid);
+    /** hold the registration of a reentrant federate that is still active on another core until
+    a ping shows whether that core is gone*/
+    void holdRejoin(BasicBrokerInfo& oldCore, ActionMessage&& command);
+    /** refuse the held registrations for a core that answered a ping*/
+    void refuseHeldRejoins(GlobalBrokerId coreId);
+    /** register the held registrations whose federate is no longer connected through the core it
+    was held for*/
+    void registerFreedRejoins();
+    /** drop the old connections of the held registrations for a lost core and register them;
+    returns true if the lost core is disconnected now*/
+    bool releaseHeldRejoins(BasicBrokerInfo& lost);
+    /** drop the old registration of a reentrant federate that registers again through
+    newParent, and the old core if nothing else is left on it*/
+    void dropReplacedFederate(BasicFedInfo& fed, GlobalBrokerId newParent);
     /** process an error message*/
     void processError(ActionMessage& command);
     /** disconnect a broker/core*/
     void disconnectBroker(BasicBrokerInfo& brk);
     /** mark this broker and all other that have this as a parent as disconnected*/
     void markAsDisconnected(GlobalBrokerId brkid);
+    /** check if a broker or core has active federates and all of them are reentrant*/
+    bool hasOnlyReentrantFederates(GlobalBrokerId brkid) const;
+    /** get the id of a broker or core and of every broker and core below it*/
+    std::vector<GlobalBrokerId> brokerAndBelow(GlobalBrokerId brkid) const;
+    /** check if a core has no federate that is still connected*/
+    bool isCoreWithoutFederates(const BasicBrokerInfo* brk) const;
+    /** true before init once every connection has asked for it*/
+    bool isInitReady() const;
+    /** start the init that a dropped connection held up, if it was the last one missing*/
+    void initAfterDroppedConnection(bool wasInitReady);
     /** check to make sure there are no in-flight queries that need to be resolved*/
     void checkInFlightQueries(GlobalBrokerId brkid);
     /** run a check for a named interface*/
@@ -400,6 +443,10 @@ class CoreBroker: public Broker, public BrokerBase {
     route_id getRoute(GlobalFederateId fedid) const;
     /** locate the route to take to a particular federate*/
     route_id getRoute(int32_t fedid) const { return getRoute(GlobalFederateId(fedid)); }
+    /** handle a command addressed to a federate that has disconnected, or a ping to a core or
+    broker that has disconnected: drop it, or pass it to the parent where that knows where the
+    federate is now; returns true if the command was handled*/
+    bool dropForDisconnectedDestination(const ActionMessage& command);
 
     const BasicBrokerInfo* getBrokerById(GlobalBrokerId brokerid) const;
 
@@ -422,6 +469,9 @@ class CoreBroker: public Broker, public BrokerBase {
     /// @param command the original message that was sent
     /// @param errorCode the error code to reply with
     void sendBrokerErrorAck(ActionMessage& command, std::int32_t errorCode);
+    /// @brief let a broker registering under the name of a broker the root dropped take its place
+    /// @return true if the registration was taken
+    bool replaceDroppedBroker(ActionMessage& command);
     // Helper function for linking interfaces
     void linkInterfaces(ActionMessage& command);
     // Handle the registration of new federates

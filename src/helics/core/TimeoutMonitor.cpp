@@ -49,6 +49,8 @@ void TimeoutMonitor::tick(CommonCore* core)
             core->transmit(parent_route_id, png);
             parentConnection.lastPing = std::chrono::steady_clock::now();
             parentConnection.waitingForPingReply = true;
+            // check the reply on every tick, also while traffic flows
+            core->setTickForwarding(BrokerBase::TickForwardingReasons::PING_RESPONSE, true);
         }
         //}
     } else if ((core->isConnected()) &&
@@ -120,6 +122,8 @@ void TimeoutMonitor::tick(CoreBroker* brk)
                 cerror.dest_id = brk->global_broker_id_local;
                 cerror.source_id = conn.connection;
                 brk->addActionMessage(cerror);
+                // report it once so the next ping round can check the other connections
+                conn.waitingForPingReply = false;
             } else {  // ping again
                 ActionMessage png(CMD_PING);
                 png.source_id = brk->global_broker_id_local;
@@ -216,6 +220,35 @@ void TimeoutMonitor::pingSub(CoreBroker* brk)
         setActionFlag(tickf, indicator_flag);
         brk->addActionMessage(tickf);
     }
+}
+
+void TimeoutMonitor::pingConnection(CoreBroker* brk, const BasicBrokerInfo& conn)
+{
+    auto link = connections.begin();
+    while (link != connections.end() && link->connection != conn.global_id) {
+        ++link;
+    }
+    if (link == connections.end()) {
+        link = connections.emplace(connections.end());
+        link->connection = conn.global_id;
+        link->disablePing = conn._disable_ping;
+    }
+    if (!link->waitingForPingReply) {
+        link->activeConnection = true;
+        link->waitingForPingReply = true;
+        link->lastPing = std::chrono::steady_clock::now();
+    }
+    ActionMessage png(conn._core ? CMD_PING : CMD_BROKER_PING);
+    png.source_id = brk->global_broker_id_local;
+    png.dest_id = conn.global_id;
+    brk->transmit(conn.route, png);
+
+    ActionMessage tickf(CMD_BROKER_CONFIGURE);
+    tickf.dest_id = GlobalFederateId(brk->global_id);
+    tickf.source_id = GlobalFederateId(brk->global_id);
+    tickf.messageID = REQUEST_TICK_FORWARDING;
+    setActionFlag(tickf, indicator_flag);
+    brk->addActionMessage(tickf);
 }
 
 void TimeoutMonitor::reset()
