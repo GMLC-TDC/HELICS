@@ -51,6 +51,7 @@ jobs:
         displayName: "Test HELICS"
 
   - job: Windows
+    timeoutInMinutes: 90
     strategy:
       matrix:
         VS2022-64bit:

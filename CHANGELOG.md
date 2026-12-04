@@ -21,6 +21,7 @@ Everything within a major version number should be code compatible (with the exc
 
 - Fixed a build-order error when compiling against the C++ shared library with Ninja.
 - Fixed a timing deadlock when a federate receives both values and delayed messages across cores (#2524).
+- Fixed an intermittent time-grant deadlock when a federate uses `wait_for_current_time_update` and its broker receives a stale event-time bound.
 - Corrected query names, response types, and usage examples in the query guide. A system test now checks the guide against a running federation.
 - Federate TOML configuration files now support `[core]` and `[broker]` sections, matching JSON configuration files.
 - Callback federates now honor the `stop_time` configured at creation.
