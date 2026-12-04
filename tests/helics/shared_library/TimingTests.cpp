@@ -10,6 +10,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <future>
 #include <gtest/gtest.h>
 #include <string>
+#include <thread>
 /** these test cases test out the value converters
  */
 #include "ctestFixtures.hpp"
@@ -316,6 +317,182 @@ TEST_F(timing_tests, ordering)
 }
 
 #ifdef HELICS_ENABLE_ZMQ_CORE
+class issue2524_timing_tests: public timing_tests {
+  protected:
+    void setUpExchange(int federateCount)
+    {
+        SetupTest(helicsCreateCombinationFederate, "zmq_2", federateCount, 0.01, "issue2524_");
+        sender = GetFederateAt(0);
+        receiver = GetFederateAt(1);
+
+        CE(publication = helicsFederateRegisterGlobalPublication(
+               sender, "issue2524/value", HELICS_DATA_TYPE_DOUBLE, "", &err));
+        CE(subscription =
+               helicsFederateRegisterSubscription(receiver, "issue2524/value", "", &err));
+        CE(source = helicsFederateRegisterGlobalEndpoint(sender, "issue2524/source", "", &err));
+        CE(destination =
+               helicsFederateRegisterGlobalEndpoint(receiver, "issue2524/destination", "", &err));
+        CE(auto filter =
+               helicsFederateRegisterFilter(sender, HELICS_FILTER_TYPE_DELAY, "delay", &err));
+        CE(helicsFilterAddSourceTarget(filter, "issue2524/source", &err));
+        CE(helicsFilterSet(filter, "delay", 2.0, &err));
+    }
+
+    void enterExecution()
+    {
+        for (auto fed : federates) {
+            CE(helicsFederateEnterExecutingModeAsync(fed, &err));
+        }
+        for (auto fed : federates) {
+            ASSERT_TRUE(waitForOperation(fed)) << helicsFederateGetName(fed);
+            CE(helicsFederateEnterExecutingModeComplete(fed, &err));
+        }
+    }
+
+    void publishAndSend(int time)
+    {
+        CE(helicsPublicationPublishDouble(publication, time, &err));
+        const auto message = std::to_string(time);
+        CE(helicsEndpointSendBytesToAt(source,
+                                       message.data(),
+                                       static_cast<int>(message.size()),
+                                       "issue2524/destination",
+                                       time,
+                                       &err));
+    }
+
+    void expectDelayedMessage(int sendTime)
+    {
+        auto message = helicsEndpointGetMessage(destination);
+        ASSERT_NE(message, nullptr);
+        EXPECT_DOUBLE_EQ(helicsMessageGetTime(message), sendTime + 2.0);
+        EXPECT_EQ(helicsMessageGetString(message), std::to_string(sendTime));
+        helicsMessageFree(message);
+        EXPECT_FALSE(helicsEndpointHasMessage(destination));
+    }
+
+    static bool waitForOperation(HelicsFederate fed,
+                                 std::chrono::milliseconds timeout = std::chrono::seconds(5))
+    {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        do {
+            if (helicsFederateIsAsyncOperationCompleted(fed, nullptr) == HELICS_TRUE) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
+    }
+
+    void TearDown() override
+    {
+        if (HasFatalFailure() && !brokers.empty()) {
+            // Release pending asynchronous operations before the fixture finalizes the federates.
+            helicsBrokerDisconnect(brokers.front(), nullptr);
+        }
+    }
+
+    HelicsFederate sender{};
+    HelicsFederate receiver{};
+    HelicsPublication publication{};
+    HelicsInput subscription{};
+    HelicsEndpoint source{};
+    HelicsEndpoint destination{};
+};
+
+TEST_F(issue2524_timing_tests, delayed_value_and_message_exchange)
+{
+    setUpExchange(2);
+    ASSERT_NO_FATAL_FAILURE(enterExecution());
+
+    CE(helicsFederateRequestTimeAsync(receiver, 100.0, &err));
+    CE(helicsFederateRequestTimeAsync(sender, 5.0, &err));
+    for (int time = 5; time <= 9; ++time) {
+        ASSERT_TRUE(waitForOperation(sender)) << "Sender stalled requesting time " << time;
+        CE(auto senderGrant = helicsFederateRequestTimeComplete(sender, &err));
+        ASSERT_DOUBLE_EQ(senderGrant, time);
+        publishAndSend(time);
+        if (time < 9) {
+            CE(helicsFederateRequestTimeAsync(sender, time + 1.0, &err));
+        } else {
+            CE(helicsFederateFinalize(sender, &err));
+        }
+
+        ASSERT_TRUE(waitForOperation(receiver)) << "Receiver stalled waiting for value at " << time;
+        CE(auto receiverGrant = helicsFederateRequestTimeComplete(receiver, &err));
+        ASSERT_DOUBLE_EQ(receiverGrant, time);
+        CE(auto value = helicsInputGetDouble(subscription, &err));
+        EXPECT_DOUBLE_EQ(value, time);
+        if (time >= 7) {
+            expectDelayedMessage(time - 2);
+        } else {
+            EXPECT_FALSE(helicsEndpointHasMessage(destination));
+        }
+        CE(helicsFederateRequestTimeAsync(receiver, 100.0, &err));
+    }
+
+    for (int time = 10; time <= 11; ++time) {
+        ASSERT_TRUE(waitForOperation(receiver))
+            << "Receiver stalled waiting for message at " << time;
+        CE(auto grant = helicsFederateRequestTimeComplete(receiver, &err));
+        ASSERT_DOUBLE_EQ(grant, time);
+        expectDelayedMessage(time - 2);
+        CE(helicsFederateRequestTimeAsync(receiver, 100.0, &err));
+    }
+
+    ASSERT_TRUE(waitForOperation(receiver)) << "Receiver stalled requesting time 100";
+    CE(auto finalGrant = helicsFederateRequestTimeComplete(receiver, &err));
+    EXPECT_DOUBLE_EQ(finalGrant, 100.0);
+    CE(helicsFederateFinalize(receiver, &err));
+}
+
+TEST_F(issue2524_timing_tests, delayed_exchange_respects_same_time_peer)
+{
+    setUpExchange(3);
+    auto peer = GetFederateAt(2);
+    // This untargeted endpoint constrains the receiver through the forwarding broker.
+    CE(auto peerEndpoint =
+           helicsFederateRegisterGlobalEndpoint(peer, "issue2524/peer_endpoint", "", &err));
+    ASSERT_NO_FATAL_FAILURE(enterExecution());
+
+    CE(helicsFederateRequestTimeAsync(receiver, 100.0, &err));
+    CE(helicsFederateRequestTimeAsync(sender, 5.0, &err));
+    CE(helicsFederateRequestTimeAsync(peer, 5.0, &err));
+    ASSERT_TRUE(waitForOperation(sender));
+    CE(auto senderGrant = helicsFederateRequestTimeComplete(sender, &err));
+    ASSERT_DOUBLE_EQ(senderGrant, 5.0);
+    ASSERT_TRUE(waitForOperation(peer));
+    CE(auto peerGrant = helicsFederateRequestTimeComplete(peer, &err));
+    ASSERT_DOUBLE_EQ(peerGrant, 5.0);
+
+    publishAndSend(5);
+    CE(helicsFederateRequestTimeAsync(sender, 6.0, &err));
+    ASSERT_FALSE(waitForOperation(receiver, std::chrono::milliseconds(250)))
+        << "Receiver advanced while the peer could still send a message at time 5";
+
+    CE(helicsEndpointSendBytesToAt(peerEndpoint, "peer", 4, "issue2524/destination", 5.0, &err));
+    CE(helicsFederateRequestTimeAsync(peer, 6.0, &err));
+    ASSERT_TRUE(waitForOperation(receiver)) << "Receiver stalled after the peer released time 5";
+    CE(auto receiverGrant = helicsFederateRequestTimeComplete(receiver, &err));
+    ASSERT_DOUBLE_EQ(receiverGrant, 5.0);
+    CE(auto senderValue = helicsInputGetDouble(subscription, &err));
+    EXPECT_DOUBLE_EQ(senderValue, 5.0);
+    auto peerMessage = helicsEndpointGetMessage(destination);
+    ASSERT_NE(peerMessage, nullptr);
+    EXPECT_DOUBLE_EQ(helicsMessageGetTime(peerMessage), 5.0);
+    EXPECT_STREQ(helicsMessageGetString(peerMessage), "peer");
+    helicsMessageFree(peerMessage);
+    EXPECT_FALSE(helicsEndpointHasMessage(destination));
+
+    CE(helicsFederateFinalize(receiver, &err));
+    ASSERT_TRUE(waitForOperation(sender));
+    CE(helicsFederateRequestTimeComplete(sender, &err));
+    ASSERT_TRUE(waitForOperation(peer));
+    CE(helicsFederateRequestTimeComplete(peer, &err));
+    CE(helicsFederateFinalize(sender, &err));
+    CE(helicsFederateFinalize(peer, &err));
+}
+
 TEST_F(timing_tests, global_time_publish_only_different_periods_issue2795_ci_skip)  // ci_skip
 {
     constexpr HelicsTime stopTime = 365.0 * 24.0 * 60.0 * 60.0;
