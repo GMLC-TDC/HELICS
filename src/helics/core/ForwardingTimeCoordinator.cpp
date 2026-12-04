@@ -87,7 +87,25 @@ bool ForwardingTimeCoordinator::updateTimeFactors()
             transmitTimingMessagesUpstream(upd);
         }
     }
-    if (updateDownStream) {
+    const DependencyInfo* interruptedRecipient = nullptr;
+    if (mSourceId == gRootBrokerID && executionMode && !dependencies.hasDelayedDependency() &&
+        downstream.mTimeState == TimeState::time_requested && !downstream.interrupted &&
+        downstream.minFed.isFederate()) {
+        const auto* dep = dependencies.getDependencyInfo(downstream.minFed);
+        // Preserve the interruption for its source only when every other dependency is past it.
+        if (dep != nullptr && dep->connection == ConnectionType::CHILD && dep->dependent &&
+            dep->mTimeState == TimeState::time_requested && dep->interrupted && !dep->nonGranting &&
+            dep->next == downstream.next && dep->Te == dep->next &&
+            std::none_of(dependencies.begin(), dependencies.end(), [dep](const auto& other) {
+                return other.dependency && other.fedID != dep->fedID && other.next <= dep->next;
+            })) {
+            interruptedRecipient = dep;
+        }
+    }
+    const auto replyFed =
+        (interruptedRecipient != nullptr) ? interruptedRecipient->fedID : GlobalFederateId{};
+    // Other dependencies can change this reply while the aggregate stays at the same time.
+    if (updateDownStream || replyFed != interruptedReplyFed) {
         if (dependencies.hasDelayedDependency() && downstream.minFed.isValid()) {
             auto upd = generateTimeRequest(downstream, GlobalFederateId{}, 0);
             if (upd.action() != CMD_IGNORE) {
@@ -106,7 +124,13 @@ bool ForwardingTimeCoordinator::updateTimeFactors()
         } else {
             auto upd = generateTimeRequest(downstream, GlobalFederateId{}, 0);
             if (upd.action() != CMD_IGNORE) {
-                transmitTimingMessagesDownstream(upd);
+                transmitTimingMessagesDownstream(upd, replyFed);
+                if (interruptedRecipient != nullptr && sendMessageFunction) {
+                    upd.dest_id = replyFed;
+                    upd.setExtraDestData(interruptedRecipient->sequenceCounter);
+                    setActionFlag(upd, interrupted_flag);
+                    sendMessageFunction(upd);
+                }
             }
         }
     } else if (dependencies.hasDelayedDependency() && mTimeDownstream.minFed.isValid() &&
@@ -122,6 +146,7 @@ bool ForwardingTimeCoordinator::updateTimeFactors()
             sendMessageFunction(upd_delayed);
         }
     }
+    interruptedReplyFed = replyFed;
     return (updateUpStream || updateDownStream);
 }
 
