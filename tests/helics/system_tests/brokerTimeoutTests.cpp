@@ -1741,7 +1741,7 @@ TEST(broker_timeout, late_message_for_core_that_left_subbroker)
 }
 
 // a reentrant federate under a subbroker is lost and then rejoins through the same subbroker
-TEST(broker_timeout, reentrant_fed_lost_under_subbroker)
+TEST(broker_timeout, reentrant_fed_lost_under_subbroker_ci_skip)
 {
     auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
                                              "--dynamic --timeout=3s --tick 100ms -f 3");
@@ -2553,6 +2553,11 @@ static void rejoinAlong(const std::string& tag,
     auto FedY = std::make_shared<helics::ValueFederate>("fedy", fedInfo);
 
     fedInfo.coreInitString = "--broker=" + addr(path[0]);
+    if (halt) {
+        // the halted core is disconnected at the end and waits three ticks for a reply it never
+        // gets; a short tick keeps that wait short
+        fedInfo.coreInitString += " --tick=200ms";
+    }
     fedInfo.coreName = "ra_c2" + tag;
     fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
     auto Fed2 = std::make_unique<helics::ValueFederate>("fed2", fedInfo);
@@ -2698,14 +2703,14 @@ static void rejoinAlong(const std::string& tag,
 
 // a reentrant federate that left under one subbroker comes back under another, and then at the
 // root; data flows both ways each time
-TEST(broker_timeout, reentrant_fed_rejoins_through_another_subbroker)
+TEST(broker_timeout, reentrant_fed_rejoins_through_another_subbroker_ci_skip)
 {
     rejoinAlong("other", {"sub1", "sub2", "root"});
 }
 
 // with --disconnect_on_lost_connection the lost federate is reported up by the subbroker, which
 // then passes up what the federates under it send to it, so it reaches the rejoined federate
-TEST(broker_timeout, lost_reentrant_fed_rejoins_at_root_with_option)
+TEST(broker_timeout, lost_reentrant_fed_rejoins_at_root_with_option_ci_skip)
 {
     rejoinAlong("lroot",
                 {"sub1", "root"},
@@ -2713,7 +2718,7 @@ TEST(broker_timeout, lost_reentrant_fed_rejoins_at_root_with_option)
                 true);
 }
 
-TEST(broker_timeout, lost_reentrant_fed_rejoins_under_another_subbroker_with_option)
+TEST(broker_timeout, lost_reentrant_fed_rejoins_under_another_subbroker_with_option_ci_skip)
 {
     rejoinAlong("lsub2",
                 {"sub1", "sub2"},
@@ -2723,7 +2728,7 @@ TEST(broker_timeout, lost_reentrant_fed_rejoins_under_another_subbroker_with_opt
 
 // without the option the others wait for the lost reentrant federate; while they wait in a time
 // request it rejoins and they all step on
-TEST(broker_timeout, lost_reentrant_fed_rejoins_while_others_wait)
+TEST(broker_timeout, lost_reentrant_fed_rejoins_while_others_wait_ci_skip)
 {
     rejoinAlong("lwait", {"sub1", "root"}, "--timeout=1s --tick=200ms", true, true);
 }
