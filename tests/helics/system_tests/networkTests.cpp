@@ -11,7 +11,10 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "helics/helics-config.h"
 
 #include "gtest/gtest.h"
+#include <cstdlib>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -204,27 +207,80 @@ TEST_F(network_tests, otherport_env)
 
 TEST_F(network_tests, test_otherport_broker_local_env)
 {
-    setEnvironmentVariable("HELICS_LOCAL_PORT", "33104");
-    const std::string brokerArgs = "-f 2";
-    auto broker = helics::BrokerFactory::create(helics::CoreType::ZMQ, brokerArgs);
-    clearEnvironmentVariable("HELICS_LOCAL_PORT");
-    EXPECT_TRUE(broker->isConnected());
+    class ScopedPortEnvironment {
+      public:
+        ScopedPortEnvironment(const char* name, const std::string& port): variable(name)
+        {
+            if (const auto* value = std::getenv(name)) {
+                previousValue = value;
+            }
+            setEnvironmentVariable(variable, port);
+        }
 
-    setEnvironmentVariable("HELICS_BROKER_PORT", "33104");
-    helics::FederateInfo fedInfo("--core_type=ZMQ --corename=c1b");
-    helics::ValueFederate fed1("fed1", fedInfo);
-    clearEnvironmentVariable("HELICS_BROKER_PORT");
+        ScopedPortEnvironment(const ScopedPortEnvironment&) = delete;
+        ScopedPortEnvironment& operator=(const ScopedPortEnvironment&) = delete;
 
-    helics::FederateInfo fi2("--core_type=ZMQ --broker=tcp://127.0.0.1:33104 --corename=c2b");
-    helics::ValueFederate fed2("fed2", fi2);
+        ~ScopedPortEnvironment()
+        {
+            if (previousValue) {
+                setEnvironmentVariable(variable, *previousValue);
+            } else {
+                clearEnvironmentVariable(variable);
+            }
+        }
 
-    fed2.enterExecutingModeAsync();
-    fed1.enterExecutingMode();
-    fed2.enterExecutingModeComplete();
+      private:
+        const std::string variable;
+        std::optional<std::string> previousValue;
+    };
+
+    const auto startFederation = [this](const std::string& port) -> std::optional<std::string> {
+        {
+            const ScopedPortEnvironment localPort("HELICS_LOCAL_PORT", port);
+            brokers.push_back(helics::BrokerFactory::create(helics::CoreType::ZMQ, "-f 2"));
+        }
+        if (!brokers.back()->isConnected()) {
+            return "broker could not connect";
+        }
+
+        try {
+            {
+                const ScopedPortEnvironment brokerPort("HELICS_BROKER_PORT", port);
+                const helics::FederateInfo fedInfo("--core_type=ZMQ --corename=c1b_" + port);
+                federates.push_back(std::make_shared<helics::ValueFederate>("fed1", fedInfo));
+            }
+            const helics::FederateInfo fedInfo("--core_type=ZMQ --broker=tcp://127.0.0.1:" + port +
+                                               " --corename=c2b_" + port);
+            federates.push_back(std::make_shared<helics::ValueFederate>("fed2", fedInfo));
+        }
+        catch (const helics::RegistrationFailure& error) {
+            return error.what();
+        }
+        return std::nullopt;
+    };
+
+    const std::string primaryPort = "33104";
+    std::string port = primaryPort;
+    if (const auto primaryFailure = startFederation(port)) {
+        // A failed startup may have left one federate connected to the first broker.
+        FullDisconnect();
+        port = "33234";
+        const auto fallbackFailure = startFederation(port);
+        ASSERT_FALSE(fallbackFailure.has_value())
+            << "Startup on port " << primaryPort << " failed: " << *primaryFailure
+            << "\nStartup on port " << port << " failed: " << *fallbackFailure;
+    }
+
+    const auto& broker = brokers.front();
+    const auto fed1 = GetFederateAs<helics::ValueFederate>(0);
+    const auto fed2 = GetFederateAs<helics::ValueFederate>(1);
+    fed2->enterExecutingModeAsync();
+    fed1->enterExecutingMode();
+    fed2->enterExecutingModeComplete();
     const auto& address = broker->getAddress();
-    EXPECT_NE(address.find("33104"), std::string::npos);
-    fed1.finalize();
-    fed2.finalize();
+    EXPECT_NE(address.find(":" + port), std::string::npos);
+    fed1->finalize();
+    fed2->finalize();
     EXPECT_TRUE(broker->waitForDisconnect(std::chrono::milliseconds(400)));
     if (broker->isConnected()) {
         broker->disconnect();
