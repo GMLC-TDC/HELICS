@@ -563,16 +563,21 @@ TEST_F(dynFed, reentrant_fed_publication_same_subbroker)
     vFed2.query("root", "global_flush");
     EXPECT_EQ(vFed2.requestTime(2.0), 2.0);
     EXPECT_EQ(vFed1->requestTimeComplete(), 2.0);
-
-    pub1.publish(12.0);
+    // fed1 can take its grant before the new link reaches it and only handles the link on its next
+    // call, so a value it published now would go nowhere; step once so it has the link
     vFed1->requestTimeAsync(3.0);
     EXPECT_EQ(vFed2.requestTime(3.0), 3.0);
-    EXPECT_DOUBLE_EQ(in1.getDouble(), 12.0);
     EXPECT_EQ(vFed1->requestTimeComplete(), 3.0);
+
+    pub1.publish(12.0);
+    vFed1->requestTimeAsync(4.0);
+    EXPECT_EQ(vFed2.requestTime(4.0), 4.0);
+    EXPECT_DOUBLE_EQ(in1.getDouble(), 12.0);
+    EXPECT_EQ(vFed1->requestTimeComplete(), 4.0);
 
     auto vFed1Name = vFed1->getName();
     vFed1->disconnect();
-    EXPECT_EQ(vFed2.requestTime(4.0), 4.0);
+    EXPECT_EQ(vFed2.requestTime(5.0), 5.0);
 
     // rejoin through the same subbroker
     helics::FederateInfo fedInfo2(helics::CoreType::TEST);
@@ -581,15 +586,15 @@ TEST_F(dynFed, reentrant_fed_publication_same_subbroker)
     helics::ValueFederate vFed1Redo(vFed1Name, fedInfo2);
     auto& pub1redo = vFed1Redo.registerGlobalPublication<double>("pub1");
     vFed1Redo.enterExecutingMode();
-    EXPECT_LE(vFed1Redo.getCurrentTime(), 4.0);
+    EXPECT_LE(vFed1Redo.getCurrentTime(), 5.0);
     vFed1Redo.query("root", "global_flush");
-    vFed1Redo.requestTimeAsync(5.0);
-    EXPECT_EQ(vFed2.requestTime(5.0), 5.0);
-    EXPECT_EQ(vFed1Redo.requestTimeComplete(), 5.0);
-
-    pub1redo.publish(19.45);
     vFed1Redo.requestTimeAsync(6.0);
     EXPECT_EQ(vFed2.requestTime(6.0), 6.0);
+    EXPECT_EQ(vFed1Redo.requestTimeComplete(), 6.0);
+
+    pub1redo.publish(19.45);
+    vFed1Redo.requestTimeAsync(7.0);
+    EXPECT_EQ(vFed2.requestTime(7.0), 7.0);
     EXPECT_DOUBLE_EQ(in1.getDouble(), 19.45);
 
     vFed2.disconnect();
