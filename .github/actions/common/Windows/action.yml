@@ -34,15 +34,29 @@ runs:
 
     - name: Export Windows build settings
       shell: bash
-      env:
-        SCCACHE_READY: ${{ steps.sccache.outcome == 'success' }}
       run: |
         {
           echo 'BOOST_ROOT=C:/boost'
           echo "HELICS_CI_DEPENDENCY_CACHE_CONFIG=$(cygpath -am "$GITHUB_ACTION_PATH/cache-dependencies.cmake")"
-          if [[ "$SCCACHE_READY" == 'true' ]]; then
-            echo 'HELICS_CI_COMPILER_LAUNCHER=sccache'
-            echo 'SCCACHE_GHA_ENABLED=true'
-            echo 'SCCACHE_IGNORE_SERVER_IO_ERROR=1'
-          fi
         } >> "$GITHUB_ENV"
+
+    - name: Start the GitHub Actions compiler cache
+      if: steps.sccache.outcome == 'success'
+      shell: bash
+      env:
+        SCCACHE_GHA_ENABLED: 'true'
+        SCCACHE_IDLE_TIMEOUT: '0'
+      run: |
+        if sccache --start-server >/dev/null 2>&1; then
+          {
+            echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
+            echo "SCCACHE_IDLE_TIMEOUT=$SCCACHE_IDLE_TIMEOUT"
+            echo 'SCCACHE_IGNORE_SERVER_IO_ERROR=1'
+            # Skip the remote startup check if the server restarts during the build.
+            echo 'SCCACHE_SKIP_CACHE_CHECK=1'
+            echo 'HELICS_CI_COMPILER_LAUNCHER=sccache'
+          } >> "$GITHUB_ENV"
+        else
+          echo 'SCCACHE_GHA_ENABLED=false' >> "$GITHUB_ENV"
+          echo '::warning::The GitHub Actions compiler cache could not start. Building directly with MSVC.'
+        fi
