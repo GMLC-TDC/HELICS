@@ -27,15 +27,15 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <vector>
 
 /** function to run the online terminal program*/
-void terminalFunction(std::vector<std::string> args);
+static void terminalFunction(std::vector<std::string> args);
 
 /** function to run the remote terminal program*/
-void remoteTerminalFunction(std::vector<std::string> args);
-
-static const bool amb = helics::allowMultiBroker();
+static void remoteTerminalFunction(std::vector<std::string> args);
 
 int main(int argc, char* argv[])  // NOLINT
 {
+    // Keep MultiBroker linked so its broker type is registered.
+    [[maybe_unused]] const bool multiBrokerEnabled = helics::allowMultiBroker();
     int ret{0};
     bool runterminal{false};
     bool runremote{false};
@@ -93,7 +93,7 @@ int main(int argc, char* argv[])  // NOLINT
             "helics_broker <broker args ..> starts a broker with the given args and waits for it to "
             "complete\n")
         ->footer([]() {
-            [[maybe_unused]] helics::BrokerApp app{"-?"};
+            [[maybe_unused]] const helics::BrokerApp app{"-?"};
             return std::string{};
         });
     cmdLine.allow_extras();
@@ -121,7 +121,7 @@ int main(int argc, char* argv[])  // NOLINT
     if (http_server || websocket_server) {
         std::cout
             << "the http webserver and websocket server are not available in this build please recompile with webserver enabled to utilize "
-            << std::endl;
+            << '\n';
     }
 #endif
     try {
@@ -142,24 +142,24 @@ int main(int argc, char* argv[])  // NOLINT
                 // the broker that ended holds its log file until it is destroyed; destroy it so
                 // the next broker, which has the same name, can open the file again
                 helics::BrokerFactory::cleanUpBrokers(std::chrono::milliseconds(500));
-                std::cout << "broker restart in 3 seconds" << std::endl;
+                std::cout << "broker restart in 3 seconds\n";
                 std::this_thread::sleep_for(std::chrono::seconds(1));
-                std::cout << "broker restart in 2 seconds" << std::endl;
+                std::cout << "broker restart in 2 seconds\n";
                 std::this_thread::sleep_for(std::chrono::seconds(1));
-                std::cout << "broker restart in 1 seconds" << std::endl;
+                std::cout << "broker restart in 1 seconds\n";
                 std::this_thread::sleep_for(std::chrono::seconds(1));
-                std::cout << "broker restarting" << std::endl;
+                std::cout << "broker restarting\n";
             }
         } else {
-            helics::BrokerKeeper broker(cmdLine.remainArgs());
+            const helics::BrokerKeeper broker(cmdLine.remainArgs());
         }
     }
     catch (const std::invalid_argument& ia) {
-        std::cerr << ia.what() << std::endl;
+        std::cerr << ia.what() << '\n';
         ret = -2;
     }
     catch (const helics::HelicsException& he) {
-        std::cerr << he.what() << std::endl;
+        std::cerr << he.what() << '\n';
         ret = -4;
     }
 #ifdef HELICS_ENABLE_WEBSERVER
@@ -218,10 +218,10 @@ void terminalFunction(std::vector<std::string> args)
         }
         auto accepting = (*broker)->isOpenToNewFederates();
         auto connected = (*broker)->isConnected();
-        auto id = (*broker)->getIdentifier();
+        auto brokerId = (*broker)->getIdentifier();
         if (connected) {
-            std::cout << "Broker (" << id << ") is connected and "
-                      << ((accepting) ? "is" : "is not") << "accepting new federates\n";
+            std::cout << "Broker (" << brokerId << ") is connected and "
+                      << (accepting ? "is " : "is not ") << "accepting new federates\n";
             if (addAddress) {
                 auto address = (*broker)->getAddress();
                 std::cout << address << '\n';
@@ -230,7 +230,7 @@ void terminalFunction(std::vector<std::string> args)
                 std::cout << cts << '\n';
             }
         } else {
-            std::cout << "Broker (" << id << ") is not connected \n";
+            std::cout << "Broker (" << brokerId << ") is not connected \n";
         }
     };
     bool cmdcont = true;
@@ -359,7 +359,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendGet(query) << std::endl;
+        std::cout << connection->sendGet(query) << '\n';
     };
 
     auto put = [&connection](const std::string& target, const std::string& body) {
@@ -367,8 +367,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendCommand(boost::beast::http::verb::put, target, body)
-                  << std::endl;
+        std::cout << connection->sendCommand(boost::beast::http::verb::put, target, body) << '\n';
     };
 
     auto post = [&connection](const std::string& target, const std::string& body) {
@@ -376,8 +375,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendCommand(boost::beast::http::verb::post, target, body)
-                  << std::endl;
+        std::cout << connection->sendCommand(boost::beast::http::verb::post, target, body) << '\n';
     };
 
     auto search = [&connection](const std::string& target) {
@@ -385,8 +383,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendCommand(boost::beast::http::verb::search, target, "")
-                  << std::endl;
+        std::cout << connection->sendCommand(boost::beast::http::verb::search, target, "") << '\n';
     };
 
     auto del = [&connection](const std::string& target) {
@@ -394,8 +391,7 @@ void remoteTerminalFunction(std::vector<std::string> args)
             std::cout << "connection is not available\n";
             return;
         }
-        std::cout << connection->sendCommand(boost::beast::http::verb::delete_, target, "")
-                  << std::endl;
+        std::cout << connection->sendCommand(boost::beast::http::verb::delete_, target, "") << '\n';
     };
 
     bool cmdcont = true;
@@ -465,6 +461,6 @@ void remoteTerminalFunction(std::vector<std::string> args)
 #else
 void remoteTerminalFunction(std::vector<std::string> /*args*/)
 {
-    std::cout << "webserver not enabled terminating broker" << std::endl;
+    std::cout << "webserver not enabled terminating broker\n";
 }
 #endif

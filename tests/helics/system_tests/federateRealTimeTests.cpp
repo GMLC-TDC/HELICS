@@ -54,8 +54,8 @@ TEST_F(federate_realtime_tests, federate_delay_tests_ci_skip)
         auto gtime = fed->requestTime(reqTime);
         auto ctime = std::chrono::steady_clock::now();
         EXPECT_EQ(gtime, reqTime);
-        auto td = ctime - now;
-        auto tdiff = helics::Time(td) - reqTime;
+        auto timeDifference = ctime - now;
+        auto tdiff = helics::Time(timeDifference) - reqTime;
 
         if (tdiff < -0.15) {
             ++outofTimeBounds;
@@ -162,8 +162,8 @@ TEST_F(federate_realtime_tests, federate_trigger_tests_ci_skip)
         auto gtime = fed->requestTime(reqTime);
         auto ctime = std::chrono::steady_clock::now();
         EXPECT_EQ(gtime, reqTime);
-        auto td = ctime - now;
-        auto tdiff = helics::Time(td) - reqTime;
+        auto timeDifference = ctime - now;
+        auto tdiff = helics::Time(timeDifference) - reqTime;
         EXPECT_TRUE(tdiff >= -0.15);
         if (tdiff < -0.15) {
             ++outofTimeBounds;
