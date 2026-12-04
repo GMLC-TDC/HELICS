@@ -265,10 +265,10 @@ TEST_F(network_tests, test_otherport_broker_local_env)
         // A failed startup may have left one federate connected to the first broker.
         FullDisconnect();
         port = "33234";
-        const auto fallbackFailure = startFederation(port);
-        ASSERT_FALSE(fallbackFailure.has_value())
-            << "Startup on port " << primaryPort << " failed: " << *primaryFailure
-            << "\nStartup on port " << port << " failed: " << *fallbackFailure;
+        if (const auto fallbackFailure = startFederation(port)) {
+            FAIL() << "Startup on port " << primaryPort << " failed: " << *primaryFailure
+                   << "\nStartup on port " << port << " failed: " << *fallbackFailure;
+        }
     }
 
     const auto& broker = brokers.front();
