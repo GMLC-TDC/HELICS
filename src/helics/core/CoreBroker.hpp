@@ -61,6 +61,8 @@ struct BasicFedInfo {
     bool observer{false};  //!, indicator that the federate is an observer only
     bool dynamic{false};  //!< indicator that the federate joined dynamically
     bool reentrant{false};  //!< indicator that the federate can be reentrant
+    /// the higher brokers were told this broker has the federate disconnected
+    bool disconnectSentUp{false};
     explicit BasicFedInfo(std::string_view fedname): name(fedname) {}
 };
 
@@ -400,6 +402,10 @@ class CoreBroker: public Broker, public BrokerBase {
     route_id getRoute(GlobalFederateId fedid) const;
     /** locate the route to take to a particular federate*/
     route_id getRoute(int32_t fedid) const { return getRoute(GlobalFederateId(fedid)); }
+    /** handle a command addressed to a federate that has disconnected, or a ping to a core or
+    broker that has disconnected: drop it, or pass it to the parent where that knows where the
+    federate is now; returns true if the command was handled*/
+    bool dropForDisconnectedDestination(const ActionMessage& command);
 
     const BasicBrokerInfo* getBrokerById(GlobalBrokerId brokerid) const;
 

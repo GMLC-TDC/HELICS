@@ -21,6 +21,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <csignal>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -526,7 +527,12 @@ void ZmqComms::queue_tx_function()
 
     zmq::socket_t brokerPushSocket(ctx->getBaseContext(), ZMQ_PUSH);
     brokerPushSocket.setsockopt(ZMQ_LINGER, 200);
+    // no send limit on the outgoing sockets: a peer that stops reading, such as a host that went
+    // away without closing the connection, would block this thread at the limit and with it the
+    // messages for every other route; what is not sent waits here instead of in the queue
+    brokerPushSocket.setsockopt(ZMQ_SNDHWM, 0);
     std::map<route_id, zmq::socket_t> routes;  // for all the other possible routes
+    std::set<route_id> failedRoutes;  // routes that could not be connected
     // ZmqRequestSets priority_routes;  //!< object to handle the management of the priority
     // routes
 
@@ -552,6 +558,7 @@ void ZmqComms::queue_tx_function()
                         brokerPushSocket.close();
                         brokerPushSocket = zmq::socket_t(ctx->getBaseContext(), ZMQ_PUSH);
                         brokerPushSocket.setsockopt(ZMQ_LINGER, 200);
+                        brokerPushSocket.setsockopt(ZMQ_SNDHWM, 0);
                         brokerTargetAddress = cmd.payload.to_string();
                         brokerPort = cmd.getExtraData();
                         brokerPushSocket.connect(makePortAddress(brokerTargetAddress, brokerPort));
@@ -563,18 +570,22 @@ void ZmqComms::queue_tx_function()
 
                             auto zsock = zmq::socket_t(ctx->getBaseContext(), ZMQ_PUSH);
                             zsock.setsockopt(ZMQ_LINGER, 100);
+                            zsock.setsockopt(ZMQ_SNDHWM, 0);
                             if (interfaceAndPort.second) {
                                 zsock.connect(makePortAddress(interfaceAndPort.first,
                                                               *interfaceAndPort.second));
                                 routes.emplace(route_id{cmd.getExtraData()}, std::move(zsock));
                             } else {
+                                failedRoutes.insert(route_id{cmd.getExtraData()});
                                 logError(std::string("unable to connect route") +
                                          std::string(cmd.payload.to_string()) +
                                          "::no port specified");
                             }
                         }
                         catch (const zmq::error_t& e) {
-                            // TODO(PT): do something???
+                            // nothing can be sent on it; the parent must not get what was meant
+                            // for it either, since it would route it straight back
+                            failedRoutes.insert(route_id{cmd.getExtraData()});
                             logError(std::string("unable to connect route") +
                                      std::string(cmd.payload.to_string()) + "::" + e.what());
                         }
@@ -582,6 +593,7 @@ void ZmqComms::queue_tx_function()
                     } break;
                     case REMOVE_ROUTE:
                         routes.erase(route_id{cmd.getExtraData()});
+                        failedRoutes.erase(route_id{cmd.getExtraData()});
                         processed = true;
                         break;
                     case DISCONNECT:
@@ -628,6 +640,11 @@ void ZmqComms::queue_tx_function()
             auto rt_find = routes.find(rid);
             if (rt_find != routes.end()) {
                 rt_find->second.send(zmq::const_buffer(buffer.data(), buffer.size()));
+            } else if (failedRoutes.contains(rid)) {
+                if (!isIgnoreableCommand(cmd)) {
+                    logWarning(std::string("route could not be connected, dropping message ") +
+                               prettyPrintString(cmd));
+                }
             } else {
                 if (hasBroker) {
                     brokerPushSocket.send(zmq::const_buffer(buffer.data(), buffer.size()));

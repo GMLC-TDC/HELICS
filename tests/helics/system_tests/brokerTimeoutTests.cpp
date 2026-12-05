@@ -6,6 +6,8 @@ SPDX-License-Identifier: BSD-3-Clause
 */
 
 #include "../application_api/testFixtures.hpp"
+#include "../sequencing_tests/sequencingHelpers.hpp"
+#include "helics/common/JsonProcessingFunctions.hpp"
 #include "helics/core/core-exceptions.hpp"
 
 #include "gtest/gtest.h"
@@ -17,12 +19,42 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "helics/network/test/TestComms.h"
 #include "helics/network/test/TestCore.h"
 
+#include <atomic>
+#include <chrono>
 #include <future>
 #include <memory>
 #include <string>
 #include <thread>
 
 #define CORE_TYPE_TO_TEST helics::CoreType::TEST
+
+// the state a broker reports for one of the cores it knows
+static std::string coreState(helics::Broker& brk, const std::string& coreName)
+{
+    auto state = helics::fileops::loadJsonStr(brk.query(brk.getIdentifier(), "current_state"));
+    for (const auto& core : state["cores"]) {
+        if (core["attributes"]["name"] == coreName) {
+            return core["state"].get<std::string>();
+        }
+    }
+    return "missing";
+}
+
+// wait until a condition holds, for at most the given time; returns whether it held
+template<typename Condition>
+static bool waitForCondition(Condition condition,
+                             std::chrono::milliseconds timeout,
+                             std::chrono::milliseconds poll = std::chrono::milliseconds(20))
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(poll);
+    }
+    return true;
+}
 
 TEST(broker_timeout, configured_timeout_is_not_shortened)
 {
@@ -207,6 +239,178 @@ TEST(broker_timeout, core_fail_timeout_no_timer_ci_skip)
     core->disconnect();
     Fed1->finalize();
     Fed2->finalize();
+}
+
+// a broker that never sees an idle tick must still notice a core that stopped responding
+TEST(broker_timeout, core_fail_timeout_with_traffic)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--timeout=1s --tick=500ms");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreName = "ctraffic1";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+
+    fedInfo.coreName = "ctraffic2";
+    auto Fed2 = std::make_shared<helics::ValueFederate>("test2", fedInfo);
+
+    fedInfo.coreName = "ctraffic3";
+    auto Fed3 = std::make_shared<helics::Federate>("test3", fedInfo);
+
+    auto& pub1 = Fed1->registerGlobalPublication<double>("traffic1");
+    auto& pub2 = Fed2->registerGlobalPublication<double>("traffic2");
+    Fed1->registerSubscription("traffic2");
+    Fed2->registerSubscription("traffic1");
+
+    Fed1->enterExecutingModeAsync();
+    Fed2->enterExecutingModeAsync();
+    Fed3->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+    Fed2->enterExecutingModeComplete();
+
+    // keep values and time messages flowing through the broker in every tick period
+    std::atomic<bool> stop{false};
+    std::atomic<int> steps{0};
+    auto traffic = [&stop, &steps](helics::ValueFederate* fed, helics::Publication* pub) {
+        try {
+            while (!stop.load()) {
+                pub->publish(fed->getCurrentTime());
+                fed->requestNextStep();
+                ++steps;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        catch (const helics::HelicsException&) {
+            // the federation errors once the lost core is detected
+            stop = true;
+        }
+    };
+    std::thread traffic1(traffic, Fed1.get(), &pub1);
+    std::thread traffic2(traffic, Fed2.get(), &pub2);
+
+    EXPECT_TRUE(waitForCondition([&steps]() { return steps.load() >= 20; },
+                                 std::chrono::milliseconds(5000)));
+    auto core = Fed3->getCorePointer();
+    auto tcr = std::dynamic_pointer_cast<helics::testcore::TestCore>(core);
+    EXPECT_TRUE(tcr);
+
+    auto cms = tcr->getCommsObjectPointer();
+    cms->haltComms();  // this will terminate communications abruptly
+    tcr.reset();
+
+    bool val = brk->waitForDisconnect(std::chrono::milliseconds(6000));
+    EXPECT_TRUE(val);
+    stop.store(true);
+    if (!val) {
+        brk->disconnect();
+    }
+    traffic1.join();
+    traffic2.join();
+    core->disconnect();
+    Fed1->finalize();
+    Fed2->finalize();
+    Fed3->finalize();
+}
+
+// a core with steady traffic of its own must still notice that its broker is gone
+TEST(broker_timeout, broker_fail_timeout_with_core_traffic)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--timeout=1s --tick=200ms");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreName = "cbtraffic1";
+    fedInfo.coreInitString = "--timeout=1s --tick=200ms";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("test1", fedInfo);
+    auto& pub1 = Fed1->registerGlobalPublication<double>("btraffic1");
+    Fed1->enterExecutingMode();
+
+    // the federate has no dependencies, so its core grants it on its own and stays busy
+    std::atomic<int> steps{0};
+    std::atomic<bool> errored{false};
+    std::atomic<bool> stop{false};
+    std::thread traffic([&]() {
+        try {
+            while (!stop.load()) {
+                pub1.publish(Fed1->getCurrentTime());
+                Fed1->requestNextStep();
+                ++steps;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        catch (const helics::HelicsException&) {
+            errored.store(true);
+        }
+    });
+
+    EXPECT_TRUE(waitForCondition([&steps]() { return steps.load() >= 20; },
+                                 std::chrono::milliseconds(5000)));
+    // hold everything the broker sends, so it goes silent without disconnecting
+    auto held = helics::delayMessages(brk.get(), 0, 8000);
+
+    // detection takes at most two timeouts and a tick
+    EXPECT_TRUE(
+        waitForCondition([&errored]() { return errored.load(); }, std::chrono::milliseconds(6000)));
+    stop.store(true);
+    traffic.join();
+    held.wait();
+    Fed1->finalize();
+    brk->disconnect();
+}
+
+// a broker that has handled one lost core must still notice the next one
+TEST(broker_timeout, core_fail_timeout_second_core)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--timeout=1s --tick=200ms");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.coreName = "csecond1";
+    auto Fed1 = std::make_shared<helics::Federate>("test1", fedInfo);
+
+    fedInfo.coreName = "csecond2";
+    auto Fed2 = std::make_shared<helics::Federate>("test2", fedInfo);
+
+    fedInfo.coreName = "csecond3";
+    auto Fed3 = std::make_shared<helics::Federate>("test3", fedInfo);
+
+    Fed1->enterExecutingModeAsync();
+    Fed2->enterExecutingModeAsync();
+    Fed3->enterExecutingMode();
+    Fed1->enterExecutingModeComplete();
+    Fed2->enterExecutingModeComplete();
+
+    // a clean disconnect first, so the lost cores are handled as disconnects
+    Fed1->finalize();
+
+    auto core2 = Fed2->getCorePointer();
+    auto tcr2 = std::dynamic_pointer_cast<helics::testcore::TestCore>(core2);
+    EXPECT_TRUE(tcr2);
+    tcr2->getCommsObjectPointer()->haltComms();
+    tcr2.reset();
+
+    // let the broker detect and drop the first lost core
+    EXPECT_TRUE(waitForCondition([&brk]() { return coreState(*brk, "csecond2") == "disconnected"; },
+                                 std::chrono::milliseconds(10000)));
+    EXPECT_TRUE(brk->isConnected());
+
+    auto core3 = Fed3->getCorePointer();
+    auto tcr3 = std::dynamic_pointer_cast<helics::testcore::TestCore>(core3);
+    EXPECT_TRUE(tcr3);
+    tcr3->getCommsObjectPointer()->haltComms();
+    tcr3.reset();
+
+    bool val = brk->waitForDisconnect(std::chrono::milliseconds(10000));
+    EXPECT_TRUE(val);
+    if (!val) {
+        brk->disconnect();
+    }
+    core2->disconnect();
+    core3->disconnect();
+    Fed2->finalize();
+    Fed3->finalize();
 }
 
 TEST(broker_timeout, core_fail_error)
