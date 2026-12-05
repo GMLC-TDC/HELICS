@@ -53,6 +53,14 @@ if(Python_EXECUTABLE)
                 api-data.h
                 ../helics_enums.h
     )
+    add_custom_target(
+        helics_c_headers
+        DEPENDS "${PROJECT_BINARY_DIR}/helics_generated_includes/helics/helics.h"
+                "${PROJECT_BINARY_DIR}/helics_generated_includes/helics/helics_api.h"
+    )
+    if(TARGET helicscpp_headers)
+        add_dependencies(helicscpp_headers helics_c_headers)
+    endif()
 
     # this section is for developer convenience to make sure the backup files get copied over when
     # working on the C API
@@ -98,6 +106,9 @@ add_library(
     helics SHARED ${helicsShared_sources} ${helicsShared_headers}
                   ${PROJECT_BINARY_DIR}/helics_generated_includes/helics/helics.h
 )
+if(TARGET helics_c_headers)
+    add_dependencies(helics helics_c_headers)
+endif()
 
 add_library(HELICS::helics ALIAS helics)
 generate_export_header(helics BASE_NAME helics)

@@ -24,7 +24,9 @@ Everything within a major version number should be code compatible (with the exc
 
 ### Fixed
 
+- Fixed a build-order error when compiling against the C++ shared library with Ninja.
 - Fixed a timing deadlock when a federate receives both values and delayed messages across cores (#2524).
+- Fixed an intermittent time-grant deadlock when a federate uses `wait_for_current_time_update` and its broker receives a stale event-time bound.
 - Corrected query names, response types, and usage examples in the query guide. A system test now checks the guide against a running federation.
 - Federate TOML configuration files now support `[core]` and `[broker]` sections, matching JSON configuration files.
 - Callback federates now honor the `stop_time` configured at creation.
@@ -50,6 +52,8 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed an error that the root broker addressed to one federate under a subbroker, such as a duplicate publication found at the root, putting the subbroker and every other federate under it in an error state. The subbroker now routes such an error on to the federate, as a core connected directly to the root does. A subbroker with `--terminate_on_error` still escalates it.
 - Fixed reentrant federates under a subbroker not being able to come back under the same name: after a clean leave, a lost core, or a rejoin through the root or the same subbroker. Subbrokers now tell the root about every reentrant federate they mark disconnected, the root tells a subbroker when it drops a core below it (`CMD_DISCONNECT_CORE`/`CMD_DISCONNECT_BROKER` sent down), routes are updated for a rejoined federate, a re-registration through another connection is only accepted once the old instance is known to be gone (otherwise it is refused as a duplicate name), and a dynamic subbroker stays up after it loses its only core.
 - Fixed a dynamic subbroker leaving after it had dropped a core whose process was only stopped: when the core ran again and sent its own disconnect, the subbroker took it as the last connection leaving and disconnected, so a reentrant federate could no longer rejoin through it. A dynamic subbroker now ignores a disconnect from a core or broker it has already dropped.
+- Fixed `helics_broker --autorestart` starting the second and later brokers without the `--name` and `--coretype` it was given, so they came back under a generated name and the default core type.
+- Fixed `helics_broker --autorestart` with `--logfile` writing nothing to the file after the first restart ("logger with name ... already exists"): the broker that ended still held its logger. The program now destroys the ended broker before it starts the next one.
 
 ## [3.7.1][] - 2026-11-22
 

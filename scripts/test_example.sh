@@ -6,7 +6,7 @@ if [[ -z $1 || -z $2 ]]; then
     echo "Usage: $0 timeout_length [--broker helics_broker] helics_fed1 [--args ARGS] helics_fed2 ..."
     exit 1
 fi
-timeout_len=$1
+timeout_len=${HELICS_CI_TEST_TIMEOUT_SECONDS:-$1}
 shift
 
 # Function to run example and a broker

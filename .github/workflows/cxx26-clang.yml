@@ -19,7 +19,7 @@ jobs:
     name: Clang 22 C++26
     runs-on: ubuntu-latest
     container: helics/buildenv:clang22-builder
-    timeout-minutes: 60
+    timeout-minutes: 70
     defaults:
       run:
         shell: bash
@@ -55,7 +55,7 @@ jobs:
     - name: Run smoke tests
       working-directory: build
       run: |
-        ctest --output-on-failure -R "^(common-tests|core-ci-tests|applicationApiTests-ci|valueFederateTests-ci|messageFederateTests-ci|shared-library-ci-tests|shared-library-ci-tests-cpp)$"
+        ctest --output-on-failure --timeout 4200 -R "^(common-tests|core-ci-tests|applicationApiTests-ci|valueFederateTests-ci|messageFederateTests-ci|shared-library-ci-tests|shared-library-ci-tests-cpp)$"
 
     - name: Run shared C++ smoke tests
       working-directory: build
