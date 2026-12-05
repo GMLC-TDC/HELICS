@@ -238,7 +238,7 @@ void TimeoutMonitor::pingConnection(CoreBroker* brk, const BasicBrokerInfo& conn
         link->waitingForPingReply = true;
         link->lastPing = std::chrono::steady_clock::now();
     }
-    ActionMessage png(conn._core ? CMD_PING : CMD_BROKER_PING);
+    ActionMessage png(CMD_PING);
     png.source_id = brk->global_broker_id_local;
     png.dest_id = conn.global_id;
     brk->transmit(conn.route, png);
