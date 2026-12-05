@@ -115,11 +115,9 @@ jobs:
           - &msvc2022
             os: windows-2022
             arch: x64
-            cmake_gen: 'Visual Studio 17 2022'
             msvc_ver: 'msvc2022'
           - os: windows-2025-vs2026
             arch: x64
-            cmake_gen: 'Visual Studio 18 2026'
             msvc_ver: 'msvc2026'
         exclude:
           - event: pull_request
@@ -154,11 +152,15 @@ jobs:
         for i in $(git status --short | cut -f2 -d " "); do sha256sum $i; done
         exit 0
 
+    - name: Set up Windows build
+      uses: ./.github/actions/common/Windows
+      with:
+        arch: ${{ matrix.target.arch }}
+
     # Compile HELICS and create the installer
     - name: Build installer
       env:
         BUILD_ARCH: ${{ matrix.target.arch }}
-        BUILD_GEN: ${{ matrix.target.cmake_gen }}
         MSVC_VER: ${{ matrix.target.msvc_ver }}
       shell: bash
       run: ./.github/actions/release-build/msvc-${{ runner.os }}.sh
@@ -197,14 +199,12 @@ jobs:
             os: windows-2025-vs2026
             arch: x64
             cpack_gen: NSIS;ZIP
-            cmake_gen: 'Visual Studio 18 2026'
             msvc_ver: 'msvc2026'
           - &installer_windows_x86
             id: windows-x86
             os: windows-2025-vs2026
             arch: x86
             cpack_gen: ZIP
-            cmake_gen: 'Visual Studio 18 2026'
             msvc_ver: 'msvc2026'
           - id: macos-universal2
             # macos-latest is now Apple Silicon; pin the image. Builds are universal (arm64;x86_64).
@@ -259,12 +259,17 @@ jobs:
         for i in $(git status --short | cut -f2 -d " "); do sha256sum $i; done
         exit 0
 
+    - name: Set up Windows build
+      if: runner.os == 'Windows'
+      uses: ./.github/actions/common/Windows
+      with:
+        arch: ${{ matrix.target.arch }}
+
     # Compile HELICS and create the installer
     - name: Build installer
       if: runner.os != 'Linux'
       env:
         BUILD_ARCH: ${{ matrix.target.arch }}
-        BUILD_GEN: ${{ matrix.target.cmake_gen }}
         MSVC_VER: ${{ matrix.target.msvc_ver }}
         MACOSX_DEPLOYMENT_TARGET: ${{ matrix.target.macos_target_ver }}
         CPACK_GEN: ${{ matrix.target.cpack_gen }}
@@ -318,12 +323,10 @@ jobs:
             id: windows-x86
             os: windows-2025-vs2026
             arch: x86
-            cmake_gen: 'Visual Studio 18 2026'
             msvc_ver: 'msvc2026'
           - id: windows-x64
             os: windows-2025-vs2026
             arch: x64
-            cmake_gen: 'Visual Studio 18 2026'
             msvc_ver: 'msvc2026'
           - id: macos-universal2
             os: macos-15
@@ -374,12 +377,17 @@ jobs:
         for i in $(git status --short | cut -f2 -d " "); do sha256sum $i; done
         exit 0
 
+    - name: Set up Windows build
+      if: runner.os == 'Windows'
+      uses: ./.github/actions/common/Windows
+      with:
+        arch: ${{ matrix.target.arch }}
+
     # Compile HELICS and create the installer
     - name: Build shared library
       if: runner.os != 'Linux'
       env:
         BUILD_ARCH: ${{ matrix.target.arch }}
-        BUILD_GEN: ${{ matrix.target.cmake_gen }}
         MSVC_VER: ${{ matrix.target.msvc_ver }}
         MACOSX_DEPLOYMENT_TARGET: ${{ matrix.target.macos_target_ver }}
       shell: bash

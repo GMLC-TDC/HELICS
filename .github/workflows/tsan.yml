@@ -15,7 +15,8 @@ concurrency:
 jobs:
   tsan:
     name: TSan
-    runs-on: ubuntu-latest
+    # Match GridDyn's host pin to avoid ASLR startup failures in the sanitizer image.
+    runs-on: ubuntu-24.04
     container:
       image: helics/buildenv:sanitizers-22
 
@@ -44,7 +45,7 @@ jobs:
       - name: Prepare TSan runtime libraries
         shell: bash
         run: |
-          libunwind_path="$(ldconfig -p | awk '/libunwind\.so/ { print $NF; exit }')"
+          libunwind_path="$(ldconfig -p | awk '/libunwind\.so/ && !found { print $NF; found=1 }')"
           if [ -z "${libunwind_path}" ]; then
             echo "Unable to locate a libunwind shared library"
             exit 1

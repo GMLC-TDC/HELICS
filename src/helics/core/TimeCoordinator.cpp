@@ -794,12 +794,12 @@ MessageProcessingResult TimeCoordinator::checkTimeGrant(GlobalFederateId trigger
     switch (ret) {
         case MessageProcessingResult::CONTINUE_PROCESSING:
             if (triggerFed.isValid() || sendAll) {
-                if (sendAll) {
+                if (sendAll || (triggerFed == mSourceId && info.wait_for_current_time_updates)) {
+                    // A self request can change the bound sent to other federates. Recompute it
+                    // without replying to the self request when the bound is unchanged.
                     sendTimeRequest(GlobalFederateId{});
-                } else {
-                    if (triggerFed != mSourceId) {
-                        sendTimeRequest(triggerFed);
-                    }
+                } else if (triggerFed != mSourceId) {
+                    sendTimeRequest(triggerFed);
                 }
             }
             break;
