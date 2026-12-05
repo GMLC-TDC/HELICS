@@ -1,0 +1,132 @@
+parameters:
+  - name: buildJobLimit
+    type: number
+
+steps:
+  - bash: |
+      submodules=(
+        ThirdParty/concurrency
+        ThirdParty/containers
+        ThirdParty/fmtlib
+        ThirdParty/googletest
+        ThirdParty/libzmq
+        ThirdParty/networking
+        ThirdParty/spdlog
+        ThirdParty/tomlplusplus
+        ThirdParty/units
+        ThirdParty/utilities
+      )
+      if [[ " $HELICS_CMAKE_EXTRA_FLAGS " != *" -DHELICS_DISABLE_ASIO=ON "* ]]; then
+        submodules+=(ThirdParty/asio)
+      fi
+      git submodule update --init --checkout --depth 1 --jobs 4 -- "${submodules[@]}"
+    displayName: Fetch pinned submodules
+    workingDirectory: $(Build.SourcesDirectory)
+    env:
+      HELICS_CMAKE_EXTRA_FLAGS: $(extraFlags)
+
+  - task: Cache@2
+    continueOnError: true
+    inputs:
+      path: $(BOOST_ROOT)
+      key: '"boost-headers" | "6478edfe2f3305127cffe8caf73ea0176c53769f4bf1585be237eb30798c3b8e"'
+      cacheHitVar: BOOST_CACHE_RESTORED
+      saveOnPartialSuccess: true
+    displayName: Restore Boost cache
+
+  - bash: >-
+      bash .github/actions/common/Windows/install-boost.sh 1.83.0
+      6478edfe2f3305127cffe8caf73ea0176c53769f4bf1585be237eb30798c3b8e "$BOOST_ROOT"
+    condition: and(succeeded(), ne(variables.BOOST_CACHE_RESTORED, 'true'))
+    displayName: Install Boost headers
+
+  - pwsh: |
+      $release = 'v0.20.1'
+      $package = "sccache-$release-x86_64-pc-windows-msvc"
+      $archive = Join-Path $env:AGENT_TEMPDIRECTORY "$package.zip"
+      $sha256 = 'ca500a01139e9af8d5f5a5e69b6a0dd941ed79ed3399a91cc35bba484fe732fa'
+      try {
+          Invoke-WebRequest -Uri "https://github.com/mozilla/sccache/releases/download/$release/$package.zip" -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 5
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha256) {
+              throw 'The sccache download does not match its pinned SHA-256.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:AGENT_TEMPDIRECTORY
+          $toolDirectory = Join-Path $env:AGENT_TEMPDIRECTORY $package
+          Get-Item -LiteralPath (Join-Path $toolDirectory 'sccache.exe') -ErrorAction Stop | Out-Null
+          New-Item -ItemType Directory -Force -Path $env:SCCACHE_DIR | Out-Null
+          Write-Host "##vso[task.prependpath]$toolDirectory"
+          Write-Host '##vso[task.setvariable variable=HELICS_CI_COMPILER_LAUNCHER]sccache'
+          Write-Host "##vso[task.setvariable variable=SCCACHE_RELEASE]$release"
+      } catch {
+          Write-Warning "Building without a compiler cache. $($_.Exception.Message)"
+      }
+    displayName: Install sccache
+
+  - pwsh: |
+      $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+      $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+      if ($LASTEXITCODE -ne 0 -or !$installation) {
+          throw 'No Visual Studio installation with MSVC was found.'
+      }
+      $vsDevCmd = Join-Path $installation 'Common7\Tools\VsDevCmd.bat'
+      Write-Host "##vso[task.setvariable variable=VS_DEVCMD]$vsDevCmd"
+    displayName: Find MSVC tools
+
+  - bash: swig -version
+    displayName: Show SWIG version
+
+  - script: |
+      call "$(VS_DEVCMD)" -no_logo -arch=$(vsArch) -host_arch=x64
+      if errorlevel 1 exit /b 1
+      echo ##vso[task.setvariable variable=MSVC_TOOLSET]%VCToolsVersion%
+      echo ##vso[task.setvariable variable=WINDOWS_SDK]%WindowsSDKVersion:\=%
+      cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+        "-DCMAKE_PROJECT_INCLUDE:FILEPATH=$(Build.SourcesDirectory)/.github/actions/common/Windows/cache-dependencies.cmake" ^
+        "-DBOOST_INSTALL_PATH=$(BOOST_ROOT)" -DHELICS_ENABLE_SUBMODULE_UPDATE=OFF -DHELICS_ENABLE_SWIG=ON ^
+        -DHELICS_BUILD_CXX_SHARED_LIB=ON -DHELICS_ENABLE_PACKAGE_BUILD=$(enablePackageBuild) ^
+        -DHELICS_BUILD_TESTS=ON -DDART_TESTING_TIMEOUT=4200 -DHELICS_BUILD_EXAMPLES=$(buildExamples) ^
+        -DHELICS_DISABLE_VCPKG=ON -DHELICS_EMBEDDED_DEBUG_INFO=external $(extraFlags)
+    displayName: Configure HELICS with Ninja
+
+  - pwsh: |
+      # Include submodule pins and the build recipes in the immutable Azure cache key.
+      $cmakeVersion = cmake --version | Select-String '^cmake version '
+      $inputs = @(git rev-parse HEAD:ThirdParty HEAD:config/cmake HEAD:CMakeLists.txt)
+      if ($LASTEXITCODE -ne 0 -or $inputs.Count -ne 3 -or !$cmakeVersion -or !$env:MSVC_TOOLSET -or !$env:WINDOWS_SDK) {
+          Write-Warning 'Dependency revisions or build tool versions unavailable. Skipping Azure cache restore.'
+          exit 0
+      }
+      Write-Host "##vso[task.setvariable variable=DEPENDENCY_CACHE_REVISION]$($cmakeVersion.Line) $($inputs -join '-')"
+    condition: and(succeeded(), eq(variables['HELICS_CI_COMPILER_LAUNCHER'], 'sccache'))
+    displayName: Identify dependency revisions
+
+  - task: Cache@2
+    continueOnError: true
+    condition: and(succeeded(), ne(variables['DEPENDENCY_CACHE_REVISION'], ''))
+    inputs:
+      path: $(SCCACHE_DIR)
+      key: >-
+        "sccache-msvc-release-v1" | "$(SCCACHE_RELEASE)" | "$(imageName)" | "$(vsArch)"
+        | "$(MSVC_TOOLSET)" | "$(WINDOWS_SDK)" | "$(DEPENDENCY_CACHE_REVISION)"
+        | .ci/azure-windows-build.yml | .github/actions/common/Windows/cache-dependencies.cmake
+        | "package=$(enablePackageBuild) examples=$(buildExamples) flags=$(extraFlags)"
+    displayName: Restore dependency compiler cache
+
+  - script: |
+      call "$(VS_DEVCMD)" -no_logo -arch=$(vsArch) -host_arch=x64
+      if errorlevel 1 exit /b 1
+      set "BUILD_JOBS=%NUMBER_OF_PROCESSORS%"
+      if not defined BUILD_JOBS set "BUILD_JOBS=8"
+      if %WINDOWS_BUILD_JOB_LIMIT% GTR 0 if %WINDOWS_BUILD_JOB_LIMIT% LSS %BUILD_JOBS% set "BUILD_JOBS=%WINDOWS_BUILD_JOB_LIMIT%"
+      echo Building with %BUILD_JOBS% jobs
+      cmake -E time cmake --build build --parallel %BUILD_JOBS%
+    env:
+      WINDOWS_BUILD_JOB_LIMIT: "${{ parameters.buildJobLimit }}"
+    displayName: Build HELICS
+
+  - pwsh: |
+      sccache --show-stats
+      sccache --stop-server
+    condition: and(succeeded(), eq(variables['HELICS_CI_COMPILER_LAUNCHER'], 'sccache'))
+    continueOnError: true
+    displayName: Report compiler cache statistics

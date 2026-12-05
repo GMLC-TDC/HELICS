@@ -36,8 +36,9 @@ set(helics_shared_sources
 )
 
 set(HELICS_LIBRARY_SOURCE_DIR ${HELICS_SOURCE_DIR}/src/helics)
+set(HELICS_CXX_HEADER_FILE_LOC ${HELICS_BINARY_DIR}/include/helics_cxx)
 
-include(${CMAKE_CURRENT_SOURCE_DIR}/cxx_file_list.cmake)
+include(collect_cxx_shared_headers.cmake)
 
 add_library(
     helicscpp SHARED ${helics_shared_sources} ${conv_headers} ${helics_shared_public_headers}
@@ -61,18 +62,22 @@ set_target_properties(
                          VISIBILITY_INLINES_HIDDEN ON
 )
 
-file(MAKE_DIRECTORY ${HELICS_BINARY_DIR}/include/helics_cxx)
-
+# Ninja scans consumers for C++ dependencies before the shared library links.
 add_custom_command(
-    TARGET helicscpp
-    POST_BUILD
+    OUTPUT ${helics_cxx_staged_headers}
     COMMAND
-        ${CMAKE_COMMAND} -DHELICS_CXX_HEADER_FILE_LOC=${HELICS_BINARY_DIR}/include/helics_cxx
-        -DHELICS_LIBRARY_SOURCE_DIR=${HELICS_LIBRARY_SOURCE_DIR}
-        -DHELICS_SOURCE_DIR=${HELICS_SOURCE_DIR} -DHELICS_BINARY_DIR=${HELICS_BINARY_DIR}
-        -DHELICS_BUILD_APP_LIBRARY=${HELICS_BUILD_APP_LIBRARY} -P
-        ${CMAKE_CURRENT_SOURCE_DIR}/collect_cxx_shared_headers.cmake
+        ${CMAKE_COMMAND} "-DHELICS_CXX_HEADER_FILE_LOC=${HELICS_CXX_HEADER_FILE_LOC}"
+        "-DHELICS_LIBRARY_SOURCE_DIR=${HELICS_LIBRARY_SOURCE_DIR}"
+        "-DHELICS_SOURCE_DIR=${HELICS_SOURCE_DIR}" "-DHELICS_BINARY_DIR=${HELICS_BINARY_DIR}"
+        "-DHELICS_BUILD_APP_LIBRARY=${HELICS_BUILD_APP_LIBRARY}"
+        "-DHELICS_DISABLE_C_SHARED_LIB=${HELICS_DISABLE_C_SHARED_LIB}" -P
+        "${CMAKE_CURRENT_SOURCE_DIR}/collect_cxx_shared_headers.cmake"
+    DEPENDS ${helics_cxx_source_headers} collect_cxx_shared_headers.cmake cxx_file_list.cmake
+    COMMENT "Staging public headers for the HELICS C++ shared library"
+    VERBATIM
 )
+add_custom_target(helicscpp_headers DEPENDS ${helics_cxx_staged_headers})
+add_dependencies(helicscpp helicscpp_headers)
 
 target_include_directories(
     helicscpp

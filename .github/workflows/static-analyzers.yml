@@ -22,13 +22,15 @@ jobs:
   clang-tidy:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 70
     container: helics/buildenv:clang-extra-tools
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
     - name: Run clang-tidy on changed files
       shell: bash
       run: |
-        git config --global --add safe.directory ${GITHUB_WORKSPACE}
+        git config --global --add safe.directory "${GITHUB_WORKSPACE}"
         ./.github/actions/run-clang-tidy-pr.sh

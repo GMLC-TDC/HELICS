@@ -24,7 +24,9 @@ Everything within a major version number should be code compatible (with the exc
 
 ### Fixed
 
+- Fixed a build-order error when compiling against the C++ shared library with Ninja.
 - Fixed a timing deadlock when a federate receives both values and delayed messages across cores (#2524).
+- Fixed an intermittent time-grant deadlock when a federate uses `wait_for_current_time_update` and its broker receives a stale event-time bound.
 - Corrected query names, response types, and usage examples in the query guide. A system test now checks the guide against a running federation.
 - Federate TOML configuration files now support `[core]` and `[broker]` sections, matching JSON configuration files.
 - Callback federates now honor the `stop_time` configured at creation.
@@ -54,6 +56,8 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed two brokers passing messages for a dropped federate between them for good, both at full CPU: when the stopped core of a dropped federate ran again, the federate's late error set it back from disconnected to an error state, so messages for it were no longer dropped. Brokers now ignore a local error from a federate or core they have already dropped.
 - Fixed a subbroker started again under its name, as `helics_broker --autorestart` does after the subbroker lost its parent, never getting back into the federation: the root still held the dropped subbroker under that name and refused the new one as a duplicate, so the federates under it could not rejoin. The root now lets a broker registering directly with it take the place, and the id, of a broker of the same name it has dropped.
 - Fixed a subbroker that joins a dynamic federation after it has started holding its federates back until it reached the minimum counts it was started with (`-f`, `--minbrokers` and the like), for example a subbroker restarted after a lost connection with fewer federates than at the start. The root now marks its registration answer to a broker that joins a running dynamic federation, and that broker drops its start counts.
+- Fixed `helics_broker --autorestart` starting the second and later brokers without the `--name` and `--coretype` it was given, so they came back under a generated name and the default core type.
+- Fixed `helics_broker --autorestart` with `--logfile` writing nothing to the file after the first restart ("logger with name ... already exists"): the broker that ended still held its logger. The program now destroys the ended broker before it starts the next one.
 
 ## [3.7.1][] - 2026-11-22
 
