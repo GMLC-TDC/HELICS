@@ -30,11 +30,13 @@ jobs:
     # Consider using larger runners for possible analysis time improvements.
     runs-on: ubuntu-latest
     container: helics/buildenv:ubuntu26.04-default-builder
-    timeout-minutes: 60
+    timeout-minutes: 70
     defaults:
       run:
         shell: bash
     env:
+      # Use a faster PR scan and keep the configured build for other events.
+      HELICS_CODEQL_BUILD_MODE: ${{ github.event_name == 'pull_request' && 'none' || 'manual' }}
       CMAKE_GENERATOR: Unix Makefiles
       MAKEFLAGS: '-j 4'
       DISABLE_INTERFACES: 'Java'
@@ -60,29 +62,18 @@ jobs:
 
     # tell git that the workspace directory is safe
     - run: |
-        git config --global --add safe.directory ${GITHUB_WORKSPACE}
+        git config --global --add safe.directory "${GITHUB_WORKSPACE}"
 
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
       uses: github/codeql-action/init@v4
       with:
         languages: ${{ matrix.language }}
-        # If you wish to specify custom queries, you can do so here or in a config file.
-        # By default, queries listed here will override any specified in a config file.
-        # Prefix the list here with "+" to use these queries and those in the config file.
+        build-mode: ${{ env.HELICS_CODEQL_BUILD_MODE }}
 
-        # For more details on CodeQL's query packs, refer to: https://docs.github.com/en/code-security/code-scanning/automatically-scanning-your-code-for-vulnerabilities-and-errors/configuring-code-scanning#using-queries-in-ql-packs
-        # queries: security-extended,security-and-quality
-
-
-    # ℹ️ Command-line programs to run using the OS shell.
-    # 📚 See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsrun
-
-    #   If the Autobuild fails above, remove it and uncomment the following three lines.
-    #   modify them (or add more) to build your code if your project, please refer to the EXAMPLE below for guidance.
-
-    - run: |
-        echo "Run, Build Application using script"
+    - name: Build HELICS for CodeQL
+      if: env.HELICS_CODEQL_BUILD_MODE == 'manual'
+      run: |
         unset VCPKG_ROOT
         source scripts/setup-helics-ci-options.sh
         mkdir -p build && cd build

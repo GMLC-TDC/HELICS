@@ -24,7 +24,6 @@ jobs:
             os: windows-2022
             arch: x64
             cpack_gen: ZIP
-            cmake_gen: 'Visual Studio 17 2022'
             msvc_ver: 'msvc2022'
           - id: macos-x64
             os: macos-latest
@@ -47,12 +46,17 @@ jobs:
         ref: main
       if: github.event_name == 'schedule'
       
+    - name: Set up Windows build
+      if: runner.os == 'Windows'
+      uses: ./.github/actions/common/Windows
+      with:
+        arch: ${{ matrix.arch }}
+
     # Compile HELICS and create the benchmark package
     - name: Build benchmarks
       if: runner.os != 'Linux'
       env:
         BUILD_ARCH: ${{ matrix.arch }}
-        BUILD_GEN: ${{ matrix.cmake_gen }}
         MSVC_VER: ${{ matrix.msvc_ver }}
         MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_target_ver }}
         CPACK_GEN: ${{ matrix.cpack_gen }}
@@ -72,6 +76,7 @@ jobs:
       with:
         name: ${{ matrix.id }}-benchmarks
         path: artifact
+        if-no-files-found: error
       
 
 #####################################
