@@ -203,7 +203,7 @@ void TimeoutMonitor::pingSub(CoreBroker* brk)
             connections[cindex].waitingForPingReply = true;
             connections[cindex].lastPing = now;
             // send the ping
-            ActionMessage png(brkr._core ? CMD_PING : CMD_BROKER_PING);
+            ActionMessage png(CMD_PING);
             png.source_id = brk->global_broker_id_local;
             png.dest_id = brkr.global_id;
             brk->transmit(brkr.route, png);
