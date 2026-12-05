@@ -4,7 +4,7 @@ set -euo pipefail
 # - getting the cmake directory for running cpack with an absolute path (chocolatey has an unfortunately named alias)
 # - moving the generated installer with a rename to add msvcYYYY to the file name
 
-echo "Building with ${BUILD_GEN} for ${BUILD_ARCH}"
+echo "Building with Ninja Multi-Config for ${BUILD_ARCH}"
 
 # Unset VCPKG_ROOT for GitHub actions environment
 unset VCPKG_ROOT
@@ -12,10 +12,9 @@ unset VCPKG_ROOT
 # Install SWIG
 choco install -y swig
 
-# Install Boost
-COMMON_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../common/Windows" && pwd)"
-# shellcheck source=.github/actions/common/Windows/install-boost.sh
-source "${COMMON_SCRIPTS}/install-boost.sh"
+# Keep MSVC's link.exe ahead of Git Bash's link.exe.
+msvc_compiler="$(command -v cl.exe)"
+export PATH="${msvc_compiler%/*}:$PATH"
 
 # Find cpack command (chocolatey has a command with the same name)
 cpack_dir="$(command -v cmake)"
@@ -23,7 +22,10 @@ cpack_dir="${cpack_dir%/cmake}"
 
 # Build
 mkdir build && cd build || exit
-cmake -G "${BUILD_GEN}" -A "${BUILD_ARCH/x86/Win32}" -DCMAKE_BUILD_TYPE=Debug -DHELICS_ENABLE_PACKAGE_BUILD=ON -DHELICS_BUILD_CXX_SHARED_LIB=ON -DHELICS_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DHELICS_BUILD_APP_EXECUTABLES=OFF -DHELICS_BUILD_APP_LIBRARY=ON -DHELICS_DISABLE_C_SHARED_LIB=ON ..
+cmake -G "Ninja Multi-Config" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl \
+    "-DBOOST_INSTALL_PATH=${BOOST_ROOT}" "-DCMAKE_PROJECT_INCLUDE:FILEPATH=${HELICS_CI_DEPENDENCY_CACHE_CONFIG}" \
+    -DHELICS_ENABLE_PACKAGE_BUILD=ON -DHELICS_BUILD_CXX_SHARED_LIB=ON -DHELICS_BUILD_EXAMPLES=OFF \
+    -DBUILD_TESTING=OFF -DHELICS_BUILD_APP_EXECUTABLES=OFF -DHELICS_BUILD_APP_LIBRARY=ON -DHELICS_DISABLE_C_SHARED_LIB=ON ..
 cmake --build . --config Debug
 echo "Packing Debug"
 "${cpack_dir}/cpack" -G "ZIP" -C Debug -B "$(pwd)/../tmp_dir"
@@ -35,7 +37,6 @@ ZIP_FILE="$(ls Helics-*.zip)"
 rm "$ZIP_FILE"
 popd || exit
 
-cmake -G "${BUILD_GEN}" -A "${BUILD_ARCH/x86/Win32}" -DCMAKE_BUILD_TYPE=Release -DHELICS_ENABLE_PACKAGE_BUILD=ON -DHELICS_BUILD_CXX_SHARED_LIB=ON -DHELICS_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DHELICS_BUILD_APP_EXECUTABLES=OFF -DHELICS_BUILD_APP_LIBRARY=ON -DHELICS_DISABLE_C_SHARED_LIB=ON ..
 cmake --build . --config Release
 echo "Packing Release"
 "${cpack_dir}/cpack" -G "ZIP" -C Release -B "$(pwd)/../tmp_dir"

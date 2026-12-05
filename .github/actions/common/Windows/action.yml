@@ -1,0 +1,62 @@
+name: Set up Windows MSVC build
+description: Initialize MSVC for Ninja and prepare the Boost and compiler caches
+inputs:
+  arch:
+    description: MSVC target architecture
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: ${{ inputs.arch == 'x86' && 'amd64_x86' || 'x64' }}
+
+    - uses: actions/cache@v5
+      id: boost
+      continue-on-error: true
+      with:
+        path: C:/boost
+        key: boost-headers-1.92.0-5c1d40cb8e19adbf740a4ec2da35b3e58f3f5804b1dce44deb53df72193cbc6c
+
+    - name: Install Boost headers
+      if: steps.boost.outputs.cache-hit != 'true'
+      shell: bash
+      run: >-
+        bash "$GITHUB_ACTION_PATH/install-boost.sh" 1.92.0
+        5c1d40cb8e19adbf740a4ec2da35b3e58f3f5804b1dce44deb53df72193cbc6c C:/boost
+
+    - name: Set up sccache
+      id: sccache
+      continue-on-error: true
+      uses: mozilla-actions/sccache-action@v0.0.11
+      with:
+        version: v0.20.1
+
+    - name: Export Windows build settings
+      shell: bash
+      run: |
+        {
+          echo 'BOOST_ROOT=C:/boost'
+          echo "HELICS_CI_DEPENDENCY_CACHE_CONFIG=$(cygpath -am "$GITHUB_ACTION_PATH/cache-dependencies.cmake")"
+        } >> "$GITHUB_ENV"
+
+    - name: Start the GitHub Actions compiler cache
+      if: steps.sccache.outcome == 'success'
+      shell: bash
+      env:
+        SCCACHE_GHA_ENABLED: "true"
+        SCCACHE_IDLE_TIMEOUT: "0"
+      run: |
+        if sccache --start-server >/dev/null 2>&1; then
+          {
+            echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
+            echo "SCCACHE_IDLE_TIMEOUT=$SCCACHE_IDLE_TIMEOUT"
+            echo 'SCCACHE_IGNORE_SERVER_IO_ERROR=1'
+            # Skip the remote startup check if the server restarts during the build.
+            echo 'SCCACHE_SKIP_CACHE_CHECK=1'
+            echo 'HELICS_CI_COMPILER_LAUNCHER=sccache'
+          } >> "$GITHUB_ENV"
+        else
+          echo 'SCCACHE_GHA_ENABLED=false' >> "$GITHUB_ENV"
+          echo '::warning::The GitHub Actions compiler cache could not start. Building directly with MSVC.'
+        fi

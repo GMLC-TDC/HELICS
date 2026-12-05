@@ -190,6 +190,76 @@ TEST(timeCoord_tests, max_time_request_after_peer_grant)
     EXPECT_EQ(coordinator.getGrantedTime(), Time{120});
 }
 
+TEST(timeCoord_tests, wait_for_current_time_advertises_changed_self_bound)
+{
+    constexpr GlobalFederateId source(131073);
+    constexpr GlobalFederateId broker(1);
+    std::vector<ActionMessage> requests;
+    TimeCoordinator coordinator([&requests](const ActionMessage& message) {
+        if (message.action() == CMD_TIME_REQUEST) {
+            requests.push_back(message);
+        }
+    });
+    coordinator.setSourceId(source);
+    coordinator.setProperty(HELICS_PROPERTY_TIME_DELTA, Time{1});
+    coordinator.addDependency(broker);
+    coordinator.addDependent(broker);
+    coordinator.setAsParent(broker);
+    coordinator.setVersion(broker, TimeCoordinator::TIME_COORDINATOR_VERSION);
+    coordinator.addDependency(source);
+    coordinator.addDependent(source);
+
+    coordinator.enteringExecMode(IterationRequest::NO_ITERATIONS);
+    coordinator.processTimeMessage(ActionMessage(CMD_EXEC_REQUEST, broker, source));
+    ASSERT_EQ(coordinator.checkExecEntry(), MessageProcessingResult::NEXT_STEP);
+    coordinator.setOptionFlag(HELICS_FLAG_WAIT_FOR_CURRENT_TIME_UPDATE, true);
+
+    ActionMessage previousGrant(CMD_FORCE_TIME_GRANT);
+    previousGrant.actionTime = 1;
+    coordinator.processTimeMessage(previousGrant);
+    previousGrant.setAction(CMD_TIME_GRANT);
+    previousGrant.dest_id = source;
+    previousGrant.source_id = broker;
+    coordinator.processTimeMessage(previousGrant);
+    previousGrant.source_id = source;
+    coordinator.processTimeMessage(previousGrant);
+    ASSERT_EQ(coordinator.getGrantedTime(), Time{1});
+
+    coordinator.timeRequest(7, IterationRequest::NO_ITERATIONS, Time::maxVal(), Time::maxVal());
+    ASSERT_EQ(requests.size(), 2U);
+    const auto brokerRequest = requests.front();
+    const auto selfRequest = requests.back();
+    ASSERT_EQ(brokerRequest.dest_id, broker);
+    ASSERT_EQ(brokerRequest.Tdemin, Time{2});
+    ASSERT_EQ(selfRequest.dest_id, source);
+    ASSERT_EQ(selfRequest.Tdemin, Time{7});
+
+    // Deliver the broker's last update before the request sent back to this federate.
+    ActionMessage brokerUpdate(CMD_TIME_REQUEST, broker, source);
+    brokerUpdate.actionTime = 2;
+    brokerUpdate.Te = 3;
+    brokerUpdate.Tdemin = 2;
+    brokerUpdate.counter = 10;
+    brokerUpdate.setExtraDestData(brokerRequest.counter);
+    coordinator.processTimeMessage(brokerUpdate);
+    EXPECT_EQ(coordinator.checkTimeGrant(broker), MessageProcessingResult::CONTINUE_PROCESSING);
+
+    requests.clear();
+    coordinator.processTimeMessage(selfRequest);
+    EXPECT_EQ(coordinator.checkTimeGrant(source), MessageProcessingResult::CONTINUE_PROCESSING);
+    ASSERT_EQ(requests.size(), 2U);
+    EXPECT_EQ(requests.front().dest_id, broker);
+    EXPECT_EQ(requests.front().Tdemin, Time{7});
+    EXPECT_EQ(requests.front().getExtraDestData(), brokerUpdate.counter);
+    EXPECT_EQ(coordinator.getGrantedTime(), Time{1});
+
+    const auto refreshedSelfRequest = requests.back();
+    requests.clear();
+    coordinator.processTimeMessage(refreshedSelfRequest);
+    EXPECT_EQ(coordinator.checkTimeGrant(source), MessageProcessingResult::CONTINUE_PROCESSING);
+    EXPECT_TRUE(requests.empty());
+}
+
 class TimeCoordinatorTester1: public ::testing::Test, helics::TimeCoordinator {
   public:
     void setup1()
