@@ -107,7 +107,7 @@ std::tuple<FederateStates, MessageProcessingResult, bool>
             if (state == FederateStates::CREATED) {
                 if (checkActionFlag(cmd, observer_flag) ||
                     checkActionFlag(cmd, dynamic_join_flag)) {
-                    timeCoord->setDynamicJoining();
+                    timeCoord->setDynamicJoining(checkActionFlag(cmd, dynamic_join_flag));
                 }
                 if (checkActionFlag(cmd, iteration_requested_flag)) {
                     newState = FederateStates::CREATED;
