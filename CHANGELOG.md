@@ -19,7 +19,9 @@ Everything within a major version number should be code compatible (with the exc
 
 ### Fixed
 
+- Fixed a build-order error when compiling against the C++ shared library with Ninja.
 - Fixed a timing deadlock when a federate receives both values and delayed messages across cores (#2524).
+- Fixed an intermittent time-grant deadlock when a federate uses `wait_for_current_time_update` and its broker receives a stale event-time bound.
 - Corrected query names, response types, and usage examples in the query guide. A system test now checks the guide against a running federation.
 - Federate TOML configuration files now support `[core]` and `[broker]` sections, matching JSON configuration files.
 - Callback federates now honor the `stop_time` configured at creation.
@@ -30,6 +32,8 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed messages for a federate that had left from under a subbroker together with its core circling between the subbroker and the root until the federate came back, with both brokers busy passing them. A broker now drops a message for a federate it has marked disconnected, or, if it is a subbroker that has told its parent the federate left, passes it up so the root can drop it or route it to where the federate has registered again.
 - Fixed a broker with steady traffic, for example realtime federates granting every period, never running its ping and timeout checks, so a core that was killed was never detected, and a root broker that had lost one connection no longer checking the others. Brokers now start a connection check once per timeout period while busy; cores are unchanged.
 - Fixed a core with steady traffic of its own, for example a realtime federate that publishes every period, never noticing that its broker was gone, so the federate kept running alone after the root broker was killed or its host went away. Cores now check their broker on schedule while busy, as brokers do.
+- Fixed `helics_broker --autorestart` starting the second and later brokers without the `--name` and `--coretype` it was given, so they came back under a generated name and the default core type.
+- Fixed `helics_broker --autorestart` with `--logfile` writing nothing to the file after the first restart ("logger with name ... already exists"): the broker that ended still held its logger. The program now destroys the ended broker before it starts the next one.
 
 ## [3.7.1][] - 2026-11-22
 

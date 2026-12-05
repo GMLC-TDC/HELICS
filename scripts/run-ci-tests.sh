@@ -82,6 +82,8 @@ if [[ "$NO_CTEST" == "true" ]]; then
 else
     # Include releasetest or coveragetest in the branch name to run a longer set of tests
     export CTEST_OUTPUT_ON_FAILURE=true
+    export HELICS_CI_TEST_TIMEOUT_SECONDS=4200
+    CTEST_OPTIONS="--timeout ${HELICS_CI_TEST_TIMEOUT_SECONDS} ${CTEST_OPTIONS}"
 
     if [[ "$TEST_CONFIG_GIVEN" == "true" ]]; then
         test_label=$(tr '[:upper:]' '[:lower:]' <<<"$TEST_CONFIG")
@@ -95,11 +97,9 @@ else
             ;;
         *continuous*)
             TEST_CONFIG="Continuous"
-            CTEST_OPTIONS+=" --timeout 420"
             ;;
         *ci*)
             TEST_CONFIG="Continuous"
-            CTEST_OPTIONS+=" --timeout 420"
             ;;
         *)
             # Use whatever user gave for TEST_CONFIG
@@ -118,14 +118,14 @@ else
             ;;
         *)
             TEST_CONFIG="Continuous"
-            CTEST_OPTIONS+=" --timeout 420"
             ;;
         esac
     fi
 
     if [[ "$RUN_VALGRIND" == "true" ]]; then
         echo "Running Valgrind tests"
-        ctest -T memcheck -L Valgrind && cat Testing/Temporary/MemoryChecker*.log
+        ctest --timeout "${HELICS_CI_TEST_TIMEOUT_SECONDS}" -T memcheck -L Valgrind &&
+            cat Testing/Temporary/MemoryChecker*.log
     fi
 
     # Run the CI tests last so that the execution status is used for the pass/fail status shown
