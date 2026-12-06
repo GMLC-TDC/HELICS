@@ -160,6 +160,41 @@ route_id CoreBroker::getRoute(GlobalFederateId fedid) const
                                           parent_route_id;  // zero is the default route
 }
 
+bool CoreBroker::dropForDisconnectedDestination(const ActionMessage& command)
+{
+    if (command.dest_id.isFederate()) {
+        auto fed = mFederates.find(command.dest_id);
+        if (fed == mFederates.end() || fed->state != ConnectionState::DISCONNECTED) {
+            return false;
+        }
+        if (!isRootc && fed->disconnectSentUp) {
+            // the higher brokers know it left this broker; the root drops it, or routes it to
+            // where the federate has registered again
+            transmit(parent_route_id, command);
+            return true;
+        }
+    } else if (command.action() == CMD_PING && command.dest_id.isBroker() &&
+               command.dest_id != global_broker_id_local) {
+        // a ping to a core or broker that has left gets no reply anyway; the sender's timeout
+        // handles it
+        const auto* brk = getBrokerById(GlobalBrokerId(command.dest_id));
+        if (brk == nullptr || brk->state != ConnectionState::DISCONNECTED) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    // nothing would take it; a broker with no route left for the destination sends the message
+    // to its parent, which routes it straight back down if it has not been told the destination
+    // left
+    LOG_DEBUG_MESSAGES(global_broker_id_local,
+                       getIdentifier(),
+                       fmt::format("dropping {}, {} has disconnected",
+                                   prettyPrintString(command),
+                                   command.dest_id.baseValue()));
+    return true;
+}
+
 BasicBrokerInfo* CoreBroker::getBrokerById(GlobalBrokerId brokerid)
 {
     if (isRootc) {
@@ -585,6 +620,7 @@ void CoreBroker::fedRegistration(ActionMessage&& command)
                 fedLoc->route = getRoute(command.source_id);
                 fedLoc->parent = command.source_id;
                 fedLoc->state = ConnectionState::CONNECTED;
+                fedLoc->disconnectSentUp = false;
                 newFed = false;
             } else {
                 sendFedErrorAck(command, duplicate_federate_name_error_code);
@@ -1118,13 +1154,18 @@ void CoreBroker::processCommand(ActionMessage&& command)
                           prettyPrintString(command),
                           command.source_id.baseValue(),
                           command.dest_id.baseValue()));
+    if (dropForDisconnectedDestination(command)) {
+        return;
+    }
     switch (command.action()) {
         case CMD_IGNORE:
         case CMD_PROTOCOL:
             break;
 
         case CMD_TICK:
-            if (getBrokerState() == BrokerState::OPERATING) {
+            if (getBrokerState() == BrokerState::OPERATING &&
+                (isReasonForTick(command.messageID, TickForwardingReasons::NO_COMMS) ||
+                 isReasonForTick(command.messageID, TickForwardingReasons::PING_RESPONSE))) {
                 timeoutMon->tick(this);
                 LOG_SUMMARY(global_broker_id_local, getIdentifier(), " broker tick");
             }
@@ -1136,6 +1177,19 @@ void CoreBroker::processCommand(ActionMessage&& command)
                 pngrep.dest_id = command.source_id;
                 pngrep.source_id = global_broker_id_local;
                 routeMessage(pngrep);
+            } else if (isRootc && command.source_id == global_broker_id_local) {
+                // a ping of the root's own is routed from here at most once: one that comes back
+                // was sent up by a broker below with no route for it, as an older subbroker does
+                // for a core that has left it, and sending it down again would repeat that
+                if (command.counter > 0) {
+                    LOG_DEBUG_MESSAGES(global_broker_id_local,
+                                       getIdentifier(),
+                                       fmt::format("dropping a returned ping to {}",
+                                                   command.dest_id.baseValue()));
+                    break;
+                }
+                command.counter = 1;
+                routeMessage(command);
             } else {
                 routeMessage(command);
             }
@@ -1327,6 +1381,9 @@ void CoreBroker::processCommand(ActionMessage&& command)
                 }
             }
             if (!isRootc) {
+                if (fed != mFederates.end()) {
+                    fed->disconnectSentUp = true;
+                }
                 transmit(parent_route_id, command);
             } else if (getBrokerState() < BrokerState::OPERATING) {
                 command.setAction(CMD_BROADCAST_DISCONNECT);
@@ -1781,9 +1838,9 @@ void CoreBroker::processBrokerConfigureCommands(ActionMessage& cmd)
             setLoggingFile(cmd.payload.to_string());
             break;
         case REQUEST_TICK_FORWARDING:
-            if (checkActionFlag(cmd, indicator_flag)) {
-                setTickForwarding(TickForwardingReasons::PING_RESPONSE, true);
-            }
+            // the timeout monitor sends this without the flag once all ping replies are in
+            setTickForwarding(TickForwardingReasons::PING_RESPONSE,
+                              checkActionFlag(cmd, indicator_flag));
             break;
         default:
             break;
@@ -4302,7 +4359,7 @@ void CoreBroker::processQueryCommand(ActionMessage& cmd)
         case CMD_QUERY_REPLY_ORDERED:
             if (cmd.dest_id == global_broker_id_local) {
                 processQueryResponse(cmd);
-            } else {
+            } else if (!dropForDisconnectedDestination(cmd)) {
                 transmit(getRoute(cmd.dest_id), cmd);
             }
             break;
@@ -4645,7 +4702,7 @@ void CoreBroker::processCommandInstruction(ActionMessage& message)
                 }
             }
         }
-    } else {
+    } else if (!dropForDisconnectedDestination(message)) {
         transmit(getRoute(message.dest_id), std::move(message));
     }
 }

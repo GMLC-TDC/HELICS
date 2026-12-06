@@ -3523,6 +3523,7 @@ void CommonCore::processCommand(ActionMessage&& command)
         case CMD_PING_REPLY:
             if (command.dest_id == global_broker_id_local) {
                 timeoutMon->pingReply(command);
+                setTickForwarding(TickForwardingReasons::PING_RESPONSE, false);
             }
             break;
         case CMD_RESEND:
