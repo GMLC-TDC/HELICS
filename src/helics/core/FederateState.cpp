@@ -605,6 +605,19 @@ iteration_time FederateState::enterExecutingMode(IterationRequest iterate, bool 
                     [this](ActionMessage&& mess) { this->addAction(std::move(mess)); });
             }
             start_clock_time = std::chrono::steady_clock::now();
+            // a federate joining late enters at a time >0 so anchor the clock to that time
+            if (time_granted > timeZero) {
+                start_clock_time -= time_granted.to_ns();
+            } else if (timeCoord->hasJoinedLate()) {
+                // a late joiner can enter at time 0 while the federation is further on; pace it
+                // from the federation's time so it does not run ahead of the wall clock
+                if (timeCoord->getJoinTime() > timeZero) {
+                    start_clock_time -= timeCoord->getJoinTime().to_ns();
+                } else {
+                    // it depended on nothing yet when it entered, so its first grant tells
+                    mAnchorClockOnGrant = true;
+                }
+            }
         } else if (grantTimeOutPeriod > timeZero) {
             if (!mTimer) {
                 mTimer = std::make_shared<MessageTimer>(
@@ -775,6 +788,19 @@ iteration_time FederateState::requestTime(Time nextTime, IterationRequest iterat
             }
             if (ret == MessageProcessingResult::NEXT_STEP) {
                 auto current_clock_time = std::chrono::steady_clock::now();
+                if (mAnchorClockOnGrant) {
+                    mAnchorClockOnGrant = false;
+                    // the first grant, but no further than its dependencies let the federation go;
+                    // with no dependency yet there is nothing to go by, and it stays anchored on
+                    // its entry
+                    const Time federationTime = timeCoord->getFederationTime();
+                    if (federationTime < Time::maxVal()) {
+                        const Time anchor = (std::min)(time_granted, federationTime);
+                        if (anchor.to_ns() > current_clock_time - start_clock_time) {
+                            start_clock_time = current_clock_time - anchor.to_ns();
+                        }
+                    }
+                }
                 auto timegap = current_clock_time - start_clock_time;
                 if (time_granted - Time(timegap) > rt_lead) {
                     auto current_lead = (time_granted - rt_lead).to_ns() - timegap;
