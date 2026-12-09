@@ -507,7 +507,7 @@ Time TimeCoordinator::getNextPossibleTime() const
 
 Time TimeCoordinator::getFederationTime() const
 {
-    return (dependencyCount() > 0) ? generateAllowedTime(total.next) : Time::maxVal();
+    return (dependencyCount() > 0) ? total.next : Time::maxVal();
 }
 
 Time TimeCoordinator::generateAllowedTime(Time testTime) const
@@ -1216,13 +1216,18 @@ MessageProcessingResult TimeCoordinator::checkExecEntry(GlobalFederateId trigger
         if (ret == MessageProcessingResult::NEXT_STEP) {
             updateTimeFactors();
             if (dependencyCount() > 0) {
-                const Time federationTime = generateAllowedTime(total.next);
-                if (joinedLate) {
-                    joinTime = federationTime;
+                if (joinedLate && total.next < Time::maxVal()) {
+                    // not rounded to its own period, so a realtime federate is not paced ahead
+                    joinTime = total.next;
                 }
-                // one step before the next time of its dependencies, but never before time zero
-                time_granted =
-                    (std::max)(timeZero, federationTime - (std::max)(info.period, info.timeDelta));
+                // one step before the next time of its dependencies, but never before time zero and
+                // never at or past the time of its dependencies, as with an offset beyond it
+                Time entryTime =
+                    generateAllowedTime(total.next) - (std::max)(info.period, info.timeDelta);
+                if (entryTime >= total.next) {
+                    entryTime = timeZero;
+                }
+                time_granted = (std::max)(timeZero, entryTime);
             } else {
                 time_granted = timeZero;
             }

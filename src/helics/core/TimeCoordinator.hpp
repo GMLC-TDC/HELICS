@@ -129,7 +129,7 @@ class TimeCoordinator: public BaseTimeCoordinator {
     /** get the time the federation had reached when a late federate entered executing mode, 0 if
     it did not join late or does not depend on any other federate*/
     Time getJoinTime() const { return joinTime; }
-    /** get the time the federates this one depends on let it reach next, or the maximum time if it
+    /** get the next time of the federates this one depends on, or the maximum time if it
     depends on none*/
     Time getFederationTime() const;
 

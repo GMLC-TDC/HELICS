@@ -394,3 +394,79 @@ TEST_F(federate_realtime_tests, observer_paced_from_entry)
     fed1->finalize();
     broker->disconnect();
 }
+
+/** a late federate with an offset beyond the federation's time must not enter ahead of it*/
+TEST_F(federate_realtime_tests, dynamic_late_join_offset_not_ahead)
+{
+    extraBrokerArgs = "--dynamic";
+    auto broker = AddBroker("test", 1);
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.coreName = "coff1";
+    fedInfo.coreInitString = std::string("-f 1 --broker=") + broker->getIdentifier();
+    fedInfo.setProperty(helics::defs::Properties::PERIOD, 1.0);
+    auto fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
+    auto& pub = fed1->registerGlobalPublication<double>("pub1");
+    fed1->enterExecutingMode();
+    EXPECT_EQ(fed1->requestTime(10.0), 10.0);
+
+    helics::FederateInfo lateInfo(CORE_TYPE_TO_TEST);
+    lateInfo.coreName = "coff2";
+    lateInfo.coreInitString = std::string("-f 1 --dynamic --broker=") + broker->getIdentifier();
+    lateInfo.setProperty(helics::defs::Properties::PERIOD, 5.0);
+    lateInfo.setProperty(helics::defs::Properties::OFFSET, 20.0);
+    auto late = std::make_shared<helics::ValueFederate>("late", lateInfo);
+    auto& sub = late->registerSubscription("pub1");
+    late->enterExecutingMode();
+    // the federation is at 10 and can still publish at 11 to 19
+    EXPECT_LE(late->getCurrentTime(), 10.0);
+
+    late->requestTimeAsync(20.0);
+    EXPECT_EQ(fed1->requestTime(12.0), 12.0);
+    pub.publish(3.0);
+    fed1->requestTimeAsync(30.0);
+    EXPECT_EQ(late->requestTimeComplete(), 20.0);
+    EXPECT_TRUE(sub.isUpdated());
+
+    late->finalize();
+    fed1->requestTimeComplete();
+    fed1->finalize();
+    broker->disconnect();
+}
+
+/** a late realtime federate with a period longer than the step of the federation is paced from the
+ * federation's time, not from it rounded up to its own period*/
+TEST_F(federate_realtime_tests, dynamic_late_join_period_not_ahead_ci_skip)
+{
+    extraBrokerArgs = "--dynamic";
+    auto broker = AddBroker("test", 1);
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.coreName = "cround1";
+    fedInfo.coreInitString = std::string("-f 1 --broker=") + broker->getIdentifier();
+    fedInfo.setProperty(helics::defs::Properties::PERIOD, 1.0);
+    auto fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
+    fed1->registerGlobalPublication<double>("pub1");
+    fed1->enterExecutingMode();
+    EXPECT_EQ(fed1->requestTime(1.0), 1.0);
+
+    helics::FederateInfo lateInfo(CORE_TYPE_TO_TEST);
+    lateInfo.coreName = "cround2";
+    lateInfo.coreInitString = std::string("-f 1 --dynamic --broker=") + broker->getIdentifier();
+    lateInfo.setFlagOption(helics::defs::Flags::REALTIME);
+    lateInfo.setProperty(helics::defs::Properties::PERIOD, 5.0);
+    auto late = std::make_shared<helics::ValueFederate>("late", lateInfo);
+    late->registerSubscription("pub1");
+    late->enterExecutingMode();
+    ASSERT_EQ(late->getCurrentTime(), 0.0);
+    fed1->requestTimeAsync(20.0);
+
+    auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(late->requestTime(5.0), 5.0);
+    auto elapsed = helics::Time(std::chrono::steady_clock::now() - start);
+    // the federation was at 1 at the entry, so time 5 is about 4 s later
+    EXPECT_GT(elapsed, 3.0);
+
+    late->finalize();
+    fed1->requestTimeComplete();
+    fed1->finalize();
+    broker->disconnect();
+}
