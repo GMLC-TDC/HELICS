@@ -505,11 +505,6 @@ Time TimeCoordinator::getNextPossibleTime() const
     return generateAllowedTime(time_grantBase + std::max(info.timeDelta, info.period));
 }
 
-Time TimeCoordinator::getFederationTime() const
-{
-    return (dependencyCount() > 0) ? total.next : Time::maxVal();
-}
-
 Time TimeCoordinator::generateAllowedTime(Time testTime) const
 {
     if (info.period > timeEpsilon) {

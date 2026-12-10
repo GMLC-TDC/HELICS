@@ -109,9 +109,6 @@ class FederateState {
     std::string errorString;  //!< storage for an error string populated on an error
     /** wall clock time that matches time 0 for real time pacing */
     decltype(std::chrono::steady_clock::now()) start_clock_time;
-    /// a late joiner that entered at time 0 with no federation time to go by anchors on its first
-    /// grant
-    bool mAnchorClockOnGrant{false};
     Time rt_lag{timeZero};  //!< max lag for the rt control
     Time rt_lead{timeZero};  //!< min lag for the realtime control
     Time grantTimeOutPeriod{timeZero};  //!< period to raise an inquiry about lack of grant
