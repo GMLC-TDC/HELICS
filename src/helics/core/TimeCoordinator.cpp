@@ -1211,10 +1211,6 @@ MessageProcessingResult TimeCoordinator::checkExecEntry(GlobalFederateId trigger
         if (ret == MessageProcessingResult::NEXT_STEP) {
             updateTimeFactors();
             if (dependencyCount() > 0) {
-                if (joinedLate && total.next < Time::maxVal()) {
-                    // not rounded to its own period, so a realtime federate is not paced ahead
-                    joinTime = total.next;
-                }
                 // one step before the next time of its dependencies, but never before time zero and
                 // never at or past the time of its dependencies, as with an offset beyond it
                 Time entryTime =

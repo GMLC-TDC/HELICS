@@ -608,10 +608,6 @@ iteration_time FederateState::enterExecutingMode(IterationRequest iterate, bool 
             // a federate joining late enters at a time >0 so anchor the clock to that time
             if (time_granted > timeZero) {
                 start_clock_time -= time_granted.to_ns();
-            } else if (timeCoord->hasJoinedLate()) {
-                // a late joiner can enter at time 0 while the federation is further on; pace it
-                // from the federation's time so it does not run ahead of the wall clock
-                start_clock_time -= timeCoord->getJoinTime().to_ns();
             }
         } else if (grantTimeOutPeriod > timeZero) {
             if (!mTimer) {
