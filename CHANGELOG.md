@@ -11,10 +11,15 @@ Everything within a major version number should be code compatible (with the exc
 
 ## Unreleased
 
+### Added
+
+- Added the broker option `--disconnect_on_lost_connection`. A broker with it handles any lost connection to a core or broker as a disconnect of the federates behind it, reentrant or not, and sends their time disconnects so the rest of the federation keeps running. A root with the option asks a subbroker to do the same.
+
 ### Changed
 
 - Replaced the bundled toml11 parser with toml++ for TOML configuration files and strings.
 - The C shared library now always includes the full HELICS apps API, including `helicsAppFree` and `helicsAppDestroy` in shared-library-only packages used by matHELICS. Set `HELICS_BUILD_APP_EXECUTABLES=OFF` to omit the standalone tools.
+- A broker that loses a core or broker to a communication timeout now handles the loss as a disconnect, not an error that ends the federation, when every active federate behind it is reentrant or when it is a core with no live federate. Under a subbroker the root passes the loss down to the broker the connection is registered with, which decides; a subbroker from an earlier release passes it back up and the root errors the federation as before. The new `CMD_CONNECTION_ERROR` exchange between brokers makes this a network-protocol change.
 - The interface generation workflow now regenerates the C API reference and Doxygen function index from the public C headers.
 
 ### Fixed
@@ -33,8 +38,13 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed a message for a ZMQ route that could not be connected, for example after the broker ran out of file descriptors, passing back and forth between a broker and its parent. A route that fails to connect is now remembered until it is removed, and messages for it are dropped with a warning; a core behind such a route stops getting messages, so the warning is the place to look.
 - Fixed a ZMQ broker or core that sends to a peer that stopped reading, such as a host that was powered off without closing the connection, blocking all of its sending once the queue for that peer was full. Its messages to every other connection then stopped as well, so the federates below a subbroker that lost its parent this way never got the error. The outgoing ZMQ sockets now have no send limit.
 - Fixed messages for a federate that had left from under a subbroker together with its core circling between the subbroker and the root until the federate came back, with both brokers busy passing them. A broker now drops a message for a federate it has marked disconnected, or, if it is a subbroker that has told its parent the federate left, passes it up so the root can drop it or route it to where the federate has registered again.
+- Fixed federates that depend on a federate whose core was lost after another member of the federation had left cleanly waiting for it for ever. The broker took the loss as a disconnect but sent no time disconnect for the federates of that core; it now disconnects those that are not reentrant, as `--disconnect_on_lost_connection` does.
 - Fixed a broker with steady traffic, for example realtime federates granting every period, never running its ping and timeout checks, so a core that was killed was never detected, and a root broker that had lost one connection no longer checking the others. Brokers now start a connection check once per timeout period while busy; cores are unchanged.
 - Fixed a core with steady traffic of its own, for example a realtime federate that publishes every period, never noticing that its broker was gone, so the federate kept running alone after the root broker was killed or its host went away. Cores now check their broker on schedule while busy, as brokers do.
+- Fixed a reentrant federate whose process died and that starts again on a new core before the broker noticed the old core is gone: the rejoin failed with "Duplicate Publication names", and the later loss of the old core errored the federation. The broker now holds such a registration and pings the old core; it registers the federate once the old core is found lost (within one timeout period) or its old instance has disconnected, and refuses it as a duplicate name if the old core answers.
+- Fixed a late disconnect of a reentrant federate's earlier registration marking its new registration disconnected at the root. The root numbers each registration of a federate, sends the number in the federate acknowledgement (`CMD_FED_ACK`), and ignores a `CMD_DISCONNECT_FED` that carries the number of an earlier one; older peers send 0, which is handled as before.
+- Fixed a core made by a federate staying registered with its broker, with nothing to run, after the broker refused that federate (for example because its name was taken). The core now disconnects before the registration failure is thrown. A core the program created itself stays connected, and a federate refused on it no longer holds up the initialization of another federate registered on that core.
+- Fixed a refused core or broker disconnecting the first core or broker registered with an operating root broker, and every federate below it. A core or broker that was refused never gets an id, and its final disconnect carried id 0, which the root read as the index of its first broker.
 - Fixed `helics_broker --autorestart` starting the second and later brokers without the `--name` and `--coretype` it was given, so they came back under a generated name and the default core type.
 - Fixed `helics_broker --autorestart` with `--logfile` writing nothing to the file after the first restart ("logger with name ... already exists"): the broker that ended still held its logger. The program now destroys the ended broker before it starts the next one.
 

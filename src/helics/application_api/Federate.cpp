@@ -53,11 +53,11 @@ Federate::Federate(std::string_view fedName, const FederateInfo& fedInfo): mName
         mName = fedInfo.defName;
     }
 
-    getCore(fedInfo);
+    const bool newCore = getCore(fedInfo);
 
     verifyCore();
 
-    registerFederate(fedInfo);
+    registerFederateOnCore(fedInfo, newCore);
 }
 
 Federate::Federate(std::string_view fedname, CoreApp& core, const FederateInfo& fedInfo):
@@ -72,10 +72,10 @@ Federate::Federate(std::string_view fedName,
     if (mName.empty()) {
         mName = fedInfo.defName;
     }
-    getCore(fedInfo);
+    const bool newCore = getCore(fedInfo);
     verifyCore();
 
-    registerFederate(fedInfo);
+    registerFederateOnCore(fedInfo, newCore);
 }
 
 Federate::Federate(std::string_view fedName, const std::string& configString):
@@ -144,16 +144,19 @@ Federate::~Federate()
     }
 }
 
-void Federate::getCore(const FederateInfo& fedInfo)
+bool Federate::getCore(const FederateInfo& fedInfo)
 {
     singleThreadFederate = fedInfo.checkFlagProperty(defs::Flags::SINGLE_THREAD_FEDERATE, false);
     if (coreObject) {
-        return;
+        return false;
     }
+    // a core found by name or joined was not made for this federate
+    std::shared_ptr<Core> existing;
 
     if (fedInfo.coreName.empty()) {
         if (!fedInfo.forceNewCore) {
             coreObject = CoreFactory::findJoinableCoreOfType(fedInfo.coreType);
+            existing = coreObject;
         }
         if (!coreObject) {
             if (!mName.empty()) {
@@ -184,6 +187,7 @@ void Federate::getCore(const FederateInfo& fedInfo)
         }
     } else {
         if (!fedInfo.forceNewCore) {
+            existing = CoreFactory::findCore(fedInfo.coreName);
             coreObject = CoreFactory::FindOrCreate(fedInfo.coreType,
                                                    fedInfo.coreName,
                                                    generateFullCoreInitString(fedInfo));
@@ -191,6 +195,7 @@ void Federate::getCore(const FederateInfo& fedInfo)
                 coreObject = nullptr;
                 logWarningMessage("found core object is not open");
                 CoreFactory::cleanUpCores(200ms);
+                existing = CoreFactory::findCore(fedInfo.coreName);
                 coreObject = CoreFactory::FindOrCreate(fedInfo.coreType,
                                                        fedInfo.coreName,
                                                        generateFullCoreInitString(fedInfo));
@@ -205,6 +210,7 @@ void Federate::getCore(const FederateInfo& fedInfo)
                                              generateFullCoreInitString(fedInfo));
         }
     }
+    return coreObject != existing;
 }
 
 void Federate::verifyCore()
@@ -223,6 +229,21 @@ void Federate::verifyCore()
         }
     }
 }
+void Federate::registerFederateOnCore(const FederateInfo& fedInfo, bool newCore)
+{
+    try {
+        registerFederate(fedInfo);
+    }
+    catch (const RegistrationFailure&) {
+        if (newCore) {
+            // the core was made for this federate only, so it leaves the broker instead of staying
+            // registered with nothing to run
+            coreObject->disconnect();
+        }
+        throw;
+    }
+}
+
 /** function to register the federate with the core*/
 void Federate::registerFederate(const FederateInfo& fedInfo)
 {
