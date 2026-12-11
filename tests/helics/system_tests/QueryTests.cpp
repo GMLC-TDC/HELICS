@@ -294,6 +294,32 @@ TEST_F(query, global_time)
     helics::cleanupHelicsLibrary();
 }
 
+/** a global_time query sent to a core by name waits for a federate that is in a time request*/
+TEST_F(query, core_global_time_waits_for_federate)
+{
+    SetupTest<helics::ValueFederate>("test_2", 2);
+    auto vFed1 = GetFederateAs<helics::ValueFederate>(0);
+    auto vFed2 = GetFederateAs<helics::ValueFederate>(1);
+    vFed2->registerGlobalPublication<double>("pub1");
+    vFed1->registerSubscription("pub1");
+
+    vFed1->enterExecutingModeAsync();
+    vFed2->enterExecutingMode();
+    vFed1->enterExecutingModeComplete();
+
+    vFed1->requestTimeAsync(2.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    auto res = brokers[0]->query(vFed1->getCorePointer()->getIdentifier(), "global_time");
+    auto val = loadJsonStr(res);
+    ASSERT_EQ(val["federates"].size(), 1U);
+    EXPECT_EQ(val["federates"][0]["granted_time"].get<double>(), 0.0);
+
+    vFed2->requestTime(2.0);
+    EXPECT_EQ(vFed1->requestTimeComplete(), 2.0);
+    vFed1->finalize();
+    vFed2->finalize();
+}
+
 TEST_F(query, current_time)
 {
     SetupTest<helics::MessageFederate>("test_3", 2);

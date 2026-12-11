@@ -751,8 +751,14 @@ iteration_time FederateState::requestTime(Time nextTime, IterationRequest iterat
             } else {
                 ActionMessage tforce(CMD_FORCE_TIME_GRANT);
                 tforce.source_id = global_id.load();
+                tforce.dest_id = global_id.load();
                 tforce.actionTime = nextTime;
-                addAction(tforce);
+                if (sendRequest) {
+                    addAction(tforce);
+                } else {
+                    // the request went through the core so the force grant must follow it
+                    mParent->addActionMessage(std::move(tforce));
+                }
             }
         } else if (grantTimeOutPeriod > timeZero) {
             ActionMessage grantCheck(CMD_GRANT_TIMEOUT_CHECK);

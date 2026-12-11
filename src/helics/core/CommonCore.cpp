@@ -5168,6 +5168,13 @@ void CommonCore::processQueryCommand(ActionMessage& cmd)
                 if (target == getIdentifier()) {
                     queryResp.source_id = global_broker_id_local;
                     repStr = coreQuery(cmd.payload.to_string(), force_ordered);
+                    if (repStr == "#wait") {
+                        // answered when the map builder completes
+                        std::get<1>(
+                            mapBuilders[commonCoreMapIndex().at(cmd.payload.to_string()).first])
+                            .push_back(std::move(queryResp));
+                        break;
+                    }
                 } else {
                     auto* fedptr = getFederateCore(target);
                     repStr = federateQuery(fedptr, cmd.payload.to_string(), force_ordered);

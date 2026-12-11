@@ -346,3 +346,27 @@ TEST_F(federate_realtime_tests, dynamic_late_join_offset_not_ahead)
     fed1->finalize();
     broker->disconnect();
 }
+
+/** a realtime federate that fell behind the clock is granted each time it requests while it
+ * catches up, not the time it was granted before*/
+TEST_F(federate_realtime_tests, behind_clock_grants_requested_time)
+{
+    auto broker = AddBroker("test", 1);
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.coreName = "cbehind";
+    fedInfo.coreInitString = std::string("-f 1 --broker=") + broker->getIdentifier();
+    fedInfo.setFlagOption(helics::defs::Flags::REALTIME);
+    fedInfo.setProperty(helics::defs::Properties::PERIOD, 0.1);
+    auto fed = std::make_shared<helics::ValueFederate>("fed", fedInfo);
+    fed->registerGlobalPublication<double>("pub1");
+    fed->enterExecutingMode();
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+
+    helics::Time reqTime = 0.1;
+    for (int ii = 0; ii < 15; ++ii) {
+        EXPECT_EQ(fed->requestTime(reqTime), reqTime);
+        reqTime += 0.1;
+    }
+    fed->finalize();
+    broker->disconnect();
+}
