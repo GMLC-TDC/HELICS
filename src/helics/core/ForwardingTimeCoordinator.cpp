@@ -182,7 +182,29 @@ TimeProcessingResult ForwardingTimeCoordinator::processTimeMessage(const ActionM
         sequenceCounter = upstream.sequenceCounter + sequenceModifier;
         normalizeSequenceCounter(sequenceCounter);
     }
+    if (executionMode && res != TimeProcessingResult::NOT_PROCESSED &&
+        (cmd.action() == CMD_REQUEST_CURRENT_TIME || cmd.action() == CMD_EXEC_REQUEST)) {
+        // a federate joining the running federation waits for the time of its dependencies
+        sendCurrentTime(cmd.source_id, cmd.counter);
+    }
     return res;
+}
+
+void ForwardingTimeCoordinator::sendCurrentTime(GlobalFederateId fedID,
+                                                std::int32_t responseCode) const
+{
+    const auto* dep = dependencies.getDependencyInfo(fedID);
+    if (dep == nullptr || !dep->dependent) {
+        return;
+    }
+    const auto& current = (dep->connection == ConnectionType::PARENT) ? upstream : downstream;
+    if (current.mTimeState < TimeState::time_granted) {
+        return;
+    }
+    auto resp = generateTimeRequest(current, fedID, responseCode);
+    if (resp.action() != CMD_IGNORE) {
+        sendMessageFunction(resp);
+    }
 }
 
 MessageProcessingResult ForwardingTimeCoordinator::checkExecEntry(GlobalFederateId /*triggerFed*/)
