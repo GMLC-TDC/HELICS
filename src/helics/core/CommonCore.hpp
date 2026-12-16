@@ -61,6 +61,8 @@ class FedInfo {
     OperatingState state{OperatingState::OPERATING};
     /// the registration number from the broker acknowledgement
     std::uint16_t registration{0};
+    /// the broker refused the registration
+    bool refused{false};
 
     constexpr FedInfo() = default;
     constexpr explicit FedInfo(FederateState* newfed) noexcept: fed(newfed) {}

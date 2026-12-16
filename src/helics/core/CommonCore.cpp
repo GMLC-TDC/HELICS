@@ -577,21 +577,31 @@ bool CommonCore::allInitReady() const
     if (delayInitCounter > 0) {
         return false;
     }
+    // all federates must be requesting init; those the broker refused take no part and do not count
+    decltype(minFederateCount) fcount{0};
+    for (const auto& fed : loopFederates) {
+        if (fed.refused) {
+            continue;
+        }
+        if (!fed->init_transmitted.load()) {
+            return false;
+        }
+        ++fcount;
+    }
     // the federate count must be greater than the min size
-    auto fcount = static_cast<decltype(minFederateCount)>(loopFederates.size());
     if (fcount < minFederateCount || fcount < minChildCount) {
         return false;
     }
     for (const auto& requiredFederate : requiredFederates) {
-        if (!requiredFederate.empty() &&
-            loopFederates.find(requiredFederate) == loopFederates.end()) {
+        if (requiredFederate.empty()) {
+            continue;
+        }
+        auto fed = loopFederates.find(requiredFederate);
+        if (fed == loopFederates.end() || fed->refused) {
             return false;
         }
     }
-    // all federates must be requesting init, apart from those that were refused
-    return std::all_of(loopFederates.begin(), loopFederates.end(), [](const auto& fed) {
-        return fed.state == OperatingState::DISCONNECTED || fed->init_transmitted.load();
-    });
+    return true;
 }
 
 bool CommonCore::allDisconnected() const
@@ -3346,9 +3356,10 @@ void CommonCore::processPriorityCommand(ActionMessage&& command)
                                     command.name(),
                                     commandErrorString(command.messageID)));
                     // a refused federate takes no further part, so it must not hold up the
-                    // initialization of another federate registered on this core later
+                    // initialization or disconnect of the other federates on this core
                     auto lfed = loopFederates.find(command.name());
                     if (lfed != loopFederates.end()) {
+                        lfed->refused = true;
                         lfed->state = OperatingState::DISCONNECTED;
                     }
                 } else {

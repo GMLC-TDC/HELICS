@@ -150,15 +150,14 @@ bool Federate::getCore(const FederateInfo& fedInfo)
     if (coreObject) {
         return false;
     }
-    // a core found by name or joined was not made for this federate
-    std::shared_ptr<Core> existing;
+    bool created{false};
 
     if (fedInfo.coreName.empty()) {
         if (!fedInfo.forceNewCore) {
             coreObject = CoreFactory::findJoinableCoreOfType(fedInfo.coreType);
-            existing = coreObject;
         }
         if (!coreObject) {
+            created = true;
             if (!mName.empty()) {
                 std::string cname =
                     fmt::format("{}_core_{}", mName, gmlc::utilities::randomString(6));
@@ -187,18 +186,18 @@ bool Federate::getCore(const FederateInfo& fedInfo)
         }
     } else {
         if (!fedInfo.forceNewCore) {
-            existing = CoreFactory::findCore(fedInfo.coreName);
             coreObject = CoreFactory::FindOrCreate(fedInfo.coreType,
                                                    fedInfo.coreName,
-                                                   generateFullCoreInitString(fedInfo));
+                                                   generateFullCoreInitString(fedInfo),
+                                                   &created);
             if (!coreObject->isOpenToNewFederates()) {
                 coreObject = nullptr;
                 logWarningMessage("found core object is not open");
                 CoreFactory::cleanUpCores(200ms);
-                existing = CoreFactory::findCore(fedInfo.coreName);
                 coreObject = CoreFactory::FindOrCreate(fedInfo.coreType,
                                                        fedInfo.coreName,
-                                                       generateFullCoreInitString(fedInfo));
+                                                       generateFullCoreInitString(fedInfo),
+                                                       &created);
                 if (!coreObject->isOpenToNewFederates()) {
                     throw(RegistrationFailure(
                         "Unable to connect to specified core: core is not open to new Federates"));
@@ -208,9 +207,10 @@ bool Federate::getCore(const FederateInfo& fedInfo)
             coreObject = CoreFactory::create(fedInfo.coreType,
                                              fedInfo.coreName,
                                              generateFullCoreInitString(fedInfo));
+            created = true;
         }
     }
-    return coreObject != existing;
+    return created;
 }
 
 void Federate::verifyCore()

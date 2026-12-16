@@ -124,19 +124,29 @@ type is used
         create(CoreType type, std::string_view coreName, std::vector<std::string> args);
 
     /** tries to find a named core if it fails it creates a new one
+    @param created if not null, set to true if this call created the core and false if it found one
      */
-    std::shared_ptr<Core>
-        FindOrCreate(CoreType type, std::string_view coreName, std::string_view configureString);
+    std::shared_ptr<Core> FindOrCreate(CoreType type,
+                                       std::string_view coreName,
+                                       std::string_view configureString,
+                                       bool* created = nullptr);
 
     /** tries to find a named core if it fails it creates a new one
+    @param created if not null, set to true if this call created the core and false if it found one
      */
-    std::shared_ptr<Core>
-        FindOrCreate(CoreType type, std::string_view coreName, int argc, char* argv[]);
+    std::shared_ptr<Core> FindOrCreate(CoreType type,
+                                       std::string_view coreName,
+                                       int argc,
+                                       char* argv[],
+                                       bool* created = nullptr);
 
     /** tries to find a named core if it fails it creates a new one
+    @param created if not null, set to true if this call created the core and false if it found one
      */
-    std::shared_ptr<Core>
-        FindOrCreate(CoreType type, std::string_view coreName, std::vector<std::string> args);
+    std::shared_ptr<Core> FindOrCreate(CoreType type,
+                                       std::string_view coreName,
+                                       std::vector<std::string> args,
+                                       bool* created = nullptr);
     /** try to find a joinable core of a specific type*/
     std::shared_ptr<Core> findJoinableCoreOfType(CoreType type);
 

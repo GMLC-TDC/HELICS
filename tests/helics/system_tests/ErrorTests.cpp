@@ -191,6 +191,48 @@ TEST(refused_federate_tests, user_core_stays_for_another_name)
     brk->disconnect();
 }
 
+// a refused federate does not count toward the minimum federate count of its core
+TEST(refused_federate_tests, refused_federate_not_counted)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic");
+    brk->connect();
+
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    fedInfo.coreName = "cminowner";
+    auto fed1 = std::make_shared<helics::ValueFederate>("minfed1", fedInfo);
+    fed1->enterExecutingMode();
+
+    auto core =
+        helics::CoreFactory::create(CORE_TYPE_TO_TEST,
+                                    "cminnew",
+                                    "--dynamic --federates=2 --broker=" + brk->getIdentifier());
+    ASSERT_TRUE(core->connect());
+    helics::FederateInfo coreFedInfo;
+    coreFedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    EXPECT_THROW(helics::ValueFederate("minfed1", core, coreFedInfo), helics::RegistrationFailure);
+
+    auto fed2 = std::make_shared<helics::ValueFederate>("minfed2", core, coreFedInfo);
+    fed2->enterExecutingModeAsync();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (core->query("minfed2", "isinit", HELICS_SEQUENCING_MODE_ORDERED) != "true" &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    // minfed2 has asked to initialize, but the core still needs a second federate
+    EXPECT_EQ(core->query("core", "isinit", HELICS_SEQUENCING_MODE_ORDERED), "false");
+
+    auto fed3 = std::make_shared<helics::ValueFederate>("minfed3", core, coreFedInfo);
+    fed3->enterExecutingMode();
+    fed2->enterExecutingModeComplete();
+    fed1->finalize();
+    fed2->finalize();
+    fed3->finalize();
+    core->disconnect();
+    brk->disconnect();
+}
+
 // a federate that is refused on a named core it found, rather than made, leaves that core connected
 TEST(refused_federate_tests, found_core_stays)
 {

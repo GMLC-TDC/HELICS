@@ -63,6 +63,24 @@ TEST(CoreFactory, TestCore)
     core->disconnect();
     core = nullptr;
 }
+
+TEST(CoreFactory, FindOrCreateReportsCreated)
+{
+    bool created{false};
+    auto core = helics::CoreFactory::FindOrCreate(helics::CoreType::TEST,
+                                                  "findorcreate1",
+                                                  "--autobroker",
+                                                  &created);
+    ASSERT_TRUE(core);
+    EXPECT_TRUE(created);
+    auto found = helics::CoreFactory::FindOrCreate(helics::CoreType::TEST,
+                                                   "findorcreate1",
+                                                   "--autobroker",
+                                                   &created);
+    EXPECT_EQ(found, core);
+    EXPECT_FALSE(created);
+    core->disconnect();
+}
 #ifdef HELICS_ENABLE_IPC_CORE
 TEST(CoreFactory, InterprocessCore)
 {
