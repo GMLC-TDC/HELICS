@@ -16,6 +16,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <string>
 #include <thread>
 
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 static const bool loaded = helics::loadCores();
 
 #ifdef HELICS_ENABLE_ZMQ_CORE
