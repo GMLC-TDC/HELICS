@@ -1330,10 +1330,9 @@ void CoreBroker::processCommand(ActionMessage&& command)
                                     fmt::format("disconnecting {} from communication timeout",
                                                 command.source_id.baseValue()));
                     if (lost != nullptr) {
-                        if (disconnectLost) {
+                        if (disconnectLost || hasOnlyReentrantFederates(lost->global_id)) {
                             disconnectLostFederates(lost->global_id);
-                        } else if (partDisconnected &&
-                                   !hasOnlyReentrantFederates(lost->global_id)) {
+                        } else if (partDisconnected) {
                             // after another member has left the loss is taken as one that
                             // finished without its disconnect getting through; the federates
                             // that cannot come back are disconnected for the others, so they do

@@ -764,7 +764,8 @@ TEST(broker_timeout, core_fail_error)
     Fed1->finalize();
 }
 
-// losing a core whose federates are all reentrant is treated as a disconnect so they can rejoin
+// losing a core whose federates are all reentrant is treated as a disconnect so they can rejoin,
+// and their dependents get the time disconnect
 static void loseReentrantCoreAndRejoin(const std::string& tag, const std::string& brokerArgs)
 {
     auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
@@ -804,6 +805,10 @@ static void loseReentrantCoreAndRejoin(const std::string& tag, const std::string
                          std::chrono::milliseconds(4000)));
     EXPECT_TRUE(brk->isConnected());
     EXPECT_NE(Fed1->getCurrentMode(), helics::Federate::Modes::ERROR_STATE);
+    // the broker sends the time disconnect of the lost federate, so Fed1 does not wait for it
+    Fed1->requestTimeAsync(1.0);
+    EXPECT_TRUE(waitForCondition([&Fed1]() { return Fed1->isAsyncOperationCompleted(); },
+                                 std::chrono::milliseconds(4000)));
 
     fedInfo.coreName = "crent3" + tag;
     fedInfo.coreInitString = "--dynamic --broker=" + brk->getIdentifier();
@@ -814,6 +819,7 @@ static void loseReentrantCoreAndRejoin(const std::string& tag, const std::string
         Fed2Redo->enterExecutingMode();
         pub2redo.publish(-19.45);
         Fed2Redo->requestTimeAsync(5.0);
+        EXPECT_DOUBLE_EQ(static_cast<double>(Fed1->requestTimeComplete()), 1.0);
         helics::Time granted{helics::timeZero};
         EXPECT_NO_THROW(granted = Fed1->requestTime(5.0));
         EXPECT_GT(granted, helics::timeZero);
