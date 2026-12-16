@@ -454,6 +454,66 @@ TEST_F(dynFed, reentrant_fed_publication)
     vFed2Redo.disconnect();
 }
 
+// the publisher registers only what the root says an input waits for, also when it rejoins
+TEST_F(dynFed, reentrant_fed_publication_on_demand)
+{
+    extraBrokerArgs = "--dynamic";
+    extraFederateArgs = " --reentrant";
+    SetupTest<helics::ValueFederate>("test_2", 2, 1.0);
+    auto vFed1 = GetFederateAs<helics::ValueFederate>(0);
+    auto vFed2 = GetFederateAs<helics::ValueFederate>(1);
+    const auto vFed2Name = vFed2->getName();
+    const auto wanted = "[\"" + vFed2Name + "/pub2\"]";
+    const auto query = "unknown_publications/" + vFed2Name + "/";
+
+    vFed1->registerGlobalPublication<double>("pub1");
+    vFed1->setFlagOption(HELICS_HANDLE_OPTION_RECONNECTABLE);
+    auto& in2 = vFed1->registerSubscription(vFed2Name + "/pub2");
+    vFed2->registerSubscription("pub1");
+
+    vFed1->enterExecutingModeAsync();
+    vFed2->enterInitializingModeIterative();
+    EXPECT_EQ(vFed2->query("root", query), wanted);
+    auto& pub2 = vFed2->registerPublication<double>("pub2");
+    vFed2->enterExecutingMode();
+    vFed1->enterExecutingModeComplete();
+    EXPECT_EQ(vFed2->query("root", query), "[]");
+
+    pub2.publish(-12.0);
+    vFed1->requestTimeAsync(helics::timeZero);
+    vFed2->requestNextStep();
+    auto tres = vFed1->requestTimeComplete();
+    EXPECT_EQ(tres, 1.0);
+    EXPECT_DOUBLE_EQ(in2.getDouble(), -12.0);
+
+    vFed2->disconnect();
+    tres = vFed1->requestTime(helics::timeZero);
+    EXPECT_LE(tres, 2.0);
+
+    helics::FederateInfo fedInfo(helics::CoreType::TEST);
+    fedInfo.loadInfoFromArgs(std::string("--reentrant --force_new_core --dynamic --broker=") +
+                             brokers[0]->getIdentifier() + " --period=1.0s");
+    helics::ValueFederate vFed2Redo(vFed2Name, fedInfo);
+    vFed2Redo.registerSubscription("pub1");
+    vFed2Redo.enterInitializingModeIterative();
+    EXPECT_EQ(vFed2Redo.query("root", query), wanted);
+    auto unconnected = vFed2Redo.query("root", "unconnected_interfaces");
+    EXPECT_NE(unconnected.find("\"" + vFed2Name + "/pub2\""), std::string::npos) << unconnected;
+    auto& pub2redo = vFed2Redo.registerPublication<double>("pub2");
+    vFed2Redo.enterExecutingMode();
+
+    pub2redo.publish(-19.45);
+    vFed2Redo.requestTimeAsync(helics::timeZero);
+    vFed1->requestTimeAsync(helics::timeZero);
+    vFed2Redo.requestTimeComplete();
+    vFed2Redo.requestTimeAsync(helics::timeZero);
+    vFed1->requestTimeComplete();
+    EXPECT_DOUBLE_EQ(in2.getDouble(), -19.45);
+    vFed1->disconnect();
+    vFed2Redo.requestTimeComplete();
+    vFed2Redo.disconnect();
+}
+
 TEST_F(dynFed, reentrant_fed_input_single_core)
 {
     extraBrokerArgs = "--dynamic";

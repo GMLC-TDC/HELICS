@@ -15,6 +15,7 @@ Everything within a major version number should be code compatible (with the exc
 
 - Added the broker option `--disconnect_on_lost_connection`. A broker with it handles any lost connection to a core or broker as a disconnect of the federates behind it, reentrant or not, and sends their time disconnects so the rest of the federation keeps running. A root with the option asks a subbroker to do the same.
 - `CoreFactory::FindOrCreate` takes an optional `bool*` that is set to whether the call created the core or found an existing one.
+- Added the `unknown_publications` broker query: the names of publications that inputs or links wait for and that no federate has registered. `unknown_publications/<prefix>` lists only the names starting with `<prefix>`, so a federate can ask for its own, for example `unknown_publications/fed1/`, and register them in an iterative initializing step before the root's initialization grant. The query is answered from a sorted list, so its cost depends on the names it returns, not on every unknown name in the federation.
 
 ### Changed
 
@@ -47,6 +48,7 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed a core made by a federate staying registered with its broker, with nothing to run, after the broker refused that federate (for example because its name was taken). The core now disconnects before the registration failure is thrown. A core the program or another federate created stays connected, and a federate refused on it no longer holds up the initialization of another federate registered on that core or counts toward the core's minimum federate count.
 - Fixed a refused core or broker disconnecting the first core or broker registered with an operating root broker, and every federate below it. A core or broker that was refused never gets an id, and its final disconnect carried id 0, which the root read as the index of its first broker.
 - Fixed `helics_broker --autorestart` starting the second and later brokers without the `--name` and `--coretype` it was given, so they came back under a generated name and the default core type.
+- Fixed a reentrant federate that registers its publications on demand not finding the ones it should register when it rejoins. A reconnectable input keeps waiting for a publication whose federate has left, but the root did not list it as unknown. The root's `unconnected_interfaces` and `unknown_publications` queries now list such a publication while the input's federate is connected.
 - Fixed `helics_broker --autorestart` with `--logfile` writing nothing to the file after the first restart ("logger with name ... already exists"): the broker that ended still held its logger. The program now destroys the ended broker before it starts the next one.
 
 ## [3.7.1][] - 2026-11-22

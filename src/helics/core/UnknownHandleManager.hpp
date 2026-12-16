@@ -8,7 +8,10 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "CoreTypes.hpp"
 #include "GlobalFederateId.hpp"
 
+#include <functional>
+#include <map>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -22,7 +25,8 @@ class UnknownHandleManager {
     using TargetInfo = std::pair<GlobalHandle, uint16_t>;
 
   private:
-    std::unordered_multimap<std::string, TargetInfo>
+    // sorted so the publications under a federate's name can be found without a full scan
+    std::multimap<std::string, TargetInfo, std::less<>>
         unknown_publications;  //!< map of all unknown publications
     std::unordered_multimap<std::string, TargetInfo>
         unknown_endpoints;  //!< map of all unknown endpoints
@@ -30,7 +34,7 @@ class UnknownHandleManager {
     std::unordered_multimap<std::string, TargetInfo>
         unknown_filters;  //!< map of all unknown filters
 
-    std::unordered_multimap<std::string, std::string>
+    std::multimap<std::string, std::string, std::less<>>
         unknown_links;  //!< map where links on either side is not known
     std::unordered_multimap<std::string, std::string>
         unknown_endpoint_links;  //!< map where endpoint links on either side is not known
@@ -39,7 +43,7 @@ class UnknownHandleManager {
     std::unordered_multimap<std::string, std::string>
         unknown_dest_filters;  //!< map connecting destination filters to endpoints
 
-    std::unordered_multimap<std::string, TargetInfo>
+    std::multimap<std::string, TargetInfo, std::less<>>
         reconnectable_publications;  //!< map of all reconnectable publications
     std::unordered_multimap<std::string, TargetInfo>
         reconnectable_endpoints;  //!< map of all reconnectable endpoints
@@ -148,6 +152,18 @@ class UnknownHandleManager {
     */
     void processUnknowns(
         const std::function<void(const std::string& name, InterfaceType, TargetInfo)>& cfunc) const;
+
+    /** run a callback for each publication name starting with prefix that an input or a link
+    is waiting for; a name both wait for is given twice*/
+    void
+        processUnknownPublications(std::string_view prefix,
+                                   const std::function<void(const std::string& name)>& cfunc) const;
+
+    /** run a callback for each reconnectable input waiting on a publication name starting with
+    prefix*/
+    void processReconnectablePublications(
+        std::string_view prefix,
+        const std::function<void(const std::string& name, TargetInfo)>& cfunc) const;
 
     /** run a callback for each Unknown Link
     @param cfunc a callback function with the signature of the name of the interface,

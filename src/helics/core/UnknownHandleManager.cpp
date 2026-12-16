@@ -9,6 +9,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "flagOperations.hpp"
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -95,33 +96,13 @@ void UnknownHandleManager::addDestinationFilterLink(std::string_view filter,
     unknown_dest_filters.emplace(filter, endpoint);
 }
 
-static auto
-    getTargets(const std::unordered_multimap<std::string, UnknownHandleManager::TargetInfo>& tmap,
-               const std::string& target)
+template<typename MapT>
+static auto getTargets(const MapT& tmap, const std::string& target)
 {
-    std::vector<UnknownHandleManager::TargetInfo> targets;
+    std::vector<typename MapT::mapped_type> targets;
     auto [firstTarget, lastTarget] = tmap.equal_range(target);
-    if (firstTarget != tmap.end()) {
-        auto currentTarget = firstTarget;
-        while (currentTarget != lastTarget) {
-            targets.push_back(currentTarget->second);
-            ++currentTarget;
-        }
-    }
-    return targets;
-}
-
-static auto getTargets(const std::unordered_multimap<std::string, std::string>& tmap,
-                       const std::string& target)
-{
-    std::vector<std::string> targets;
-    auto [firstTarget, lastTarget] = tmap.equal_range(target);
-    if (firstTarget != tmap.end()) {
-        auto currentTarget = firstTarget;
-        while (currentTarget != lastTarget) {
-            targets.push_back(currentTarget->second);
-            ++currentTarget;
-        }
+    for (auto currentTarget = firstTarget; currentTarget != lastTarget; ++currentTarget) {
+        targets.push_back(currentTarget->second);
     }
     return targets;
 }
@@ -245,6 +226,36 @@ void UnknownHandleManager::processUnknowns(
     }
     for (const auto& ufilt : unknown_filters) {
         cfunc(ufilt.first, InterfaceType::FILTER, ufilt.second);
+    }
+}
+
+// run a callback for each distinct key of a sorted map that starts with prefix
+template<typename MapT, typename CallbackT>
+static void forEachKeyWithPrefix(const MapT& tmap, std::string_view prefix, const CallbackT& cfunc)
+{
+    for (auto entry = tmap.lower_bound(prefix);
+         entry != tmap.end() && entry->first.starts_with(prefix);
+         entry = tmap.upper_bound(entry->first)) {
+        cfunc(entry->first);
+    }
+}
+
+void UnknownHandleManager::processUnknownPublications(
+    std::string_view prefix,
+    const std::function<void(const std::string&)>& cfunc) const
+{
+    forEachKeyWithPrefix(unknown_publications, prefix, cfunc);
+    forEachKeyWithPrefix(unknown_links, prefix, cfunc);
+}
+
+void UnknownHandleManager::processReconnectablePublications(
+    std::string_view prefix,
+    const std::function<void(const std::string&, TargetInfo)>& cfunc) const
+{
+    for (auto entry = reconnectable_publications.lower_bound(prefix);
+         entry != reconnectable_publications.end() && entry->first.starts_with(prefix);
+         ++entry) {
+        cfunc(entry->first, entry->second);
     }
 }
 
