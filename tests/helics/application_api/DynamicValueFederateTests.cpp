@@ -556,28 +556,25 @@ TEST_F(dynFed, reentrant_fed_publication_same_subbroker)
     helics::ValueFederate vFed2("same_sub_fed", fedInfo);
     vFed2.setFlagOption(HELICS_HANDLE_OPTION_RECONNECTABLE);
     auto& in1 = vFed2.registerSubscription("pub1");
-    vFed1->requestTimeAsync(2.0);
+    // vFed1 stays out of a call while vFed2 joins: a federate that finishes a call answers a
+    // time request or query that came in during it only on its next call
     vFed2.enterExecutingMode();
     EXPECT_LE(vFed2.getCurrentTime(), 1.0);
     // make sure the new links have reached both cores
     vFed2.query("root", "global_flush");
+    vFed1->requestTimeAsync(2.0);
     EXPECT_EQ(vFed2.requestTime(2.0), 2.0);
     EXPECT_EQ(vFed1->requestTimeComplete(), 2.0);
-    // fed1 can take its grant before the new link reaches it and only handles the link on its next
-    // call, so a value it published now would go nowhere; step once so it has the link
-    vFed1->requestTimeAsync(3.0);
-    EXPECT_EQ(vFed2.requestTime(3.0), 3.0);
-    EXPECT_EQ(vFed1->requestTimeComplete(), 3.0);
 
     pub1.publish(12.0);
-    vFed1->requestTimeAsync(4.0);
-    EXPECT_EQ(vFed2.requestTime(4.0), 4.0);
+    vFed1->requestTimeAsync(3.0);
+    EXPECT_EQ(vFed2.requestTime(3.0), 3.0);
     EXPECT_DOUBLE_EQ(in1.getDouble(), 12.0);
-    EXPECT_EQ(vFed1->requestTimeComplete(), 4.0);
+    EXPECT_EQ(vFed1->requestTimeComplete(), 3.0);
 
     auto vFed1Name = vFed1->getName();
     vFed1->disconnect();
-    EXPECT_EQ(vFed2.requestTime(5.0), 5.0);
+    EXPECT_EQ(vFed2.requestTime(4.0), 4.0);
 
     // rejoin through the same subbroker
     helics::FederateInfo fedInfo2(helics::CoreType::TEST);
@@ -586,15 +583,15 @@ TEST_F(dynFed, reentrant_fed_publication_same_subbroker)
     helics::ValueFederate vFed1Redo(vFed1Name, fedInfo2);
     auto& pub1redo = vFed1Redo.registerGlobalPublication<double>("pub1");
     vFed1Redo.enterExecutingMode();
-    EXPECT_LE(vFed1Redo.getCurrentTime(), 5.0);
+    EXPECT_LE(vFed1Redo.getCurrentTime(), 4.0);
     vFed1Redo.query("root", "global_flush");
-    vFed1Redo.requestTimeAsync(6.0);
-    EXPECT_EQ(vFed2.requestTime(6.0), 6.0);
-    EXPECT_EQ(vFed1Redo.requestTimeComplete(), 6.0);
+    vFed1Redo.requestTimeAsync(5.0);
+    EXPECT_EQ(vFed2.requestTime(5.0), 5.0);
+    EXPECT_EQ(vFed1Redo.requestTimeComplete(), 5.0);
 
     pub1redo.publish(19.45);
-    vFed1Redo.requestTimeAsync(7.0);
-    EXPECT_EQ(vFed2.requestTime(7.0), 7.0);
+    vFed1Redo.requestTimeAsync(6.0);
+    EXPECT_EQ(vFed2.requestTime(6.0), 6.0);
     EXPECT_DOUBLE_EQ(in1.getDouble(), 19.45);
 
     vFed2.disconnect();
@@ -690,25 +687,21 @@ TEST_F(dynFed, dynamic_fed_new_subbroker)
     helics::ValueFederate vFed2("late_fed", fedInfo);
     auto& in1 = vFed2.registerSubscription("pub1");
 
-    vFed1->requestTimeAsync(2.0);
+    // vFed1 stays out of a call while vFed2 joins: a federate that finishes a call answers a
+    // time request or query that came in during it only on its next call
     vFed2.enterExecutingMode();
     EXPECT_LE(vFed2.getCurrentTime(), 1.0);
     // make sure the new links have reached both cores
     vFed2.query("root", "global_flush");
-    vFed2.requestTimeAsync(2.0);
+    vFed1->requestTimeAsync(2.0);
+    EXPECT_EQ(vFed2.requestTime(2.0), 2.0);
     EXPECT_EQ(vFed1->requestTimeComplete(), 2.0);
-    EXPECT_EQ(vFed2.requestTimeComplete(), 2.0);
-    // vFed1 may have been granted time 2 before the new subscriber reached it; it takes the
-    // subscriber in during its next time request
-    vFed1->requestTimeAsync(3.0);
-    EXPECT_EQ(vFed2.requestTime(3.0), 3.0);
-    EXPECT_EQ(vFed1->requestTimeComplete(), 3.0);
 
     pub1.publish(15.0);
-    vFed1->requestTimeAsync(4.0);
-    EXPECT_EQ(vFed2.requestTime(4.0), 4.0);
+    vFed1->requestTimeAsync(3.0);
+    EXPECT_EQ(vFed2.requestTime(3.0), 3.0);
     EXPECT_DOUBLE_EQ(in1.getDouble(), 15.0);
-    EXPECT_EQ(vFed1->requestTimeComplete(), 4.0);
+    EXPECT_EQ(vFed1->requestTimeComplete(), 3.0);
 
     vFed1->disconnect();
     vFed2.disconnect();
