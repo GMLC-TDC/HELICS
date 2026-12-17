@@ -203,6 +203,25 @@ bool CoreBroker::dropForDisconnectedDestination(const ActionMessage& command)
     return true;
 }
 
+bool CoreBroker::isTimeUpdateFromDisconnectedFederate(const ActionMessage& command) const
+{
+    switch (command.action()) {
+        case CMD_EXEC_REQUEST:
+        case CMD_EXEC_GRANT:
+        case CMD_TIME_REQUEST:
+        case CMD_TIME_GRANT:
+        case CMD_TIMING_INFO:
+            break;
+        default:
+            return false;
+    }
+    if (!command.source_id.isFederate()) {
+        return false;
+    }
+    auto fed = mFederates.find(command.source_id);
+    return fed != mFederates.end() && fed->state == ConnectionState::DISCONNECTED;
+}
+
 BasicBrokerInfo* CoreBroker::getBrokerById(GlobalBrokerId brokerid)
 {
     if (isRootc) {
@@ -1207,6 +1226,14 @@ void CoreBroker::processCommand(ActionMessage&& command)
                           command.source_id.baseValue(),
                           command.dest_id.baseValue()));
     if (dropForDisconnectedDestination(command)) {
+        return;
+    }
+    if (isTimeUpdateFromDisconnectedFederate(command)) {
+        LOG_DEBUG_MESSAGES(global_broker_id_local,
+                           getIdentifier(),
+                           fmt::format("dropping {}, {} has disconnected",
+                                       prettyPrintString(command),
+                                       command.source_id.baseValue()));
         return;
     }
     switch (command.action()) {

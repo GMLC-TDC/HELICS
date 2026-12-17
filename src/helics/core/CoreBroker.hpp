@@ -447,6 +447,9 @@ class CoreBroker: public Broker, public BrokerBase {
     broker that has disconnected: drop it, or pass it to the parent where that knows where the
     federate is now; returns true if the command was handled*/
     bool dropForDisconnectedDestination(const ActionMessage& command);
+    /** check if a command is a time update from a federate that has disconnected; the others were
+    already told it is gone, so a late update from it would make them wait for it again*/
+    bool isTimeUpdateFromDisconnectedFederate(const ActionMessage& command) const;
 
     const BasicBrokerInfo* getBrokerById(GlobalBrokerId brokerid) const;
 
