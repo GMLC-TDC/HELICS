@@ -1342,8 +1342,11 @@ static void loseCoreUnderSubbrokerWithFlag(const std::string& tag,
     }
     EXPECT_TRUE(brk->isConnected());
     EXPECT_TRUE(sub->isConnected());
-    EXPECT_EQ(coreState(*brk, "csflaglost" + tag), "disconnected");
     EXPECT_EQ(coreState(*sub, "csflaglost" + tag), "disconnected");
+    // the root learns of it from the subbroker
+    EXPECT_TRUE(
+        waitForCondition([&]() { return coreState(*brk, "csflaglost" + tag) == "disconnected"; },
+                         std::chrono::milliseconds(10000)));
     Fed1->finalize();
     Fed3->finalize();
     core->disconnect();
@@ -1649,8 +1652,11 @@ TEST(broker_timeout, lost_core_resumes_under_subbroker)
         EXPECT_DOUBLE_EQ(static_cast<double>(Fed1->requestTime(step)), step);
         EXPECT_DOUBLE_EQ(static_cast<double>(Fed3->requestTimeComplete()), step);
     }
-    EXPECT_EQ(coreState(*brk, "cresumelost"), "disconnected");
     EXPECT_EQ(coreState(*sub, "cresumelost"), "disconnected");
+    // the root learns of it from the subbroker
+    EXPECT_TRUE(
+        waitForCondition([&brk]() { return coreState(*brk, "cresumelost") == "disconnected"; },
+                         std::chrono::milliseconds(10000)));
 
     // what the core held back goes out now, and it leaves; the subbroker acknowledges that
     tcr->getCommsObjectPointer()->pauseComms(false);

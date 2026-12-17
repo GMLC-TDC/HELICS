@@ -573,6 +573,8 @@ TEST_F(error_tests, duplicate_publication_names_subbroker)
     auto fed3 = GetFederateAs<helics::ValueFederate>(2);
 
     fed1->registerGlobalPublication("testkey", "");
+    // make sure the root broker has the first publication
+    fed1->query("root", "global_flush");
     fed1->enterInitializingModeAsync();
     fed3->enterInitializingModeAsync();
 
