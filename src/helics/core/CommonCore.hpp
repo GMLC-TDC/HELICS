@@ -579,6 +579,8 @@ class CommonCore: public Core, public BrokerBase {
     bool checkAndProcessDisconnect();
     /** send a disconnect message to time dependencies and child federates*/
     void sendDisconnect(action_message_def::action_t disconnectType = CMD_STOP);
+    /** acknowledge the disconnect of every federate that has not finished*/
+    void acknowledgeFederateDisconnects();
     /** broadcast a message to all federates*/
     void broadcastToFederates(ActionMessage& cmd);
     /** generate a counter for when to reset object*/
