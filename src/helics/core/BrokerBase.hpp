@@ -156,6 +156,8 @@ class BrokerBase {
     bool errorOnUnmatchedConnections{false};
     bool globalDisconnect{false};  //!< if true specify that federates should stay connected until a
                                    //!< global disconnect operation
+    /// handle a lost connection as a disconnect of its federates instead of an error
+    bool disconnectOnLostConnection{false};
     /// time when the error condition started; related to the errorDelay
     decltype(std::chrono::steady_clock::now()) errorTimeStart;
     /// time when the disconnect started
@@ -260,6 +262,8 @@ class BrokerBase {
     /** set tick forwarding for a specific reason*/
     void setTickForwarding(TickForwardingReasons reason, bool value = true);
     BrokerState getBrokerState() const { return brokerState.load(); }
+    /** check if the tick timer runs, which the connection timeouts need*/
+    bool isTimerRunning() const { return tickTimer > timeZero && !disable_timer; }
     bool setBrokerState(BrokerState newState);
     bool transitionBrokerState(BrokerState expectedState, BrokerState newState);
     /** process a disconnect signal*/

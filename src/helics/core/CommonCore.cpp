@@ -577,21 +577,31 @@ bool CommonCore::allInitReady() const
     if (delayInitCounter > 0) {
         return false;
     }
+    // all federates must be requesting init; those the broker refused take no part and do not count
+    decltype(minFederateCount) fcount{0};
+    for (const auto& fed : loopFederates) {
+        if (fed.refused) {
+            continue;
+        }
+        if (!fed->init_transmitted.load()) {
+            return false;
+        }
+        ++fcount;
+    }
     // the federate count must be greater than the min size
-    auto fcount = static_cast<decltype(minFederateCount)>(loopFederates.size());
     if (fcount < minFederateCount || fcount < minChildCount) {
         return false;
     }
     for (const auto& requiredFederate : requiredFederates) {
-        if (!requiredFederate.empty() &&
-            loopFederates.find(requiredFederate) == loopFederates.end()) {
+        if (requiredFederate.empty()) {
+            continue;
+        }
+        auto fed = loopFederates.find(requiredFederate);
+        if (fed == loopFederates.end() || fed->refused) {
             return false;
         }
     }
-    // all federates must be requesting init
-    return std::all_of(loopFederates.begin(), loopFederates.end(), [](const auto& fed) {
-        return fed->init_transmitted.load();
-    });
+    return true;
 }
 
 bool CommonCore::allDisconnected() const
@@ -3345,6 +3355,13 @@ void CommonCore::processPriorityCommand(ActionMessage&& command)
                         fmt::format("broker responded with error for registration of {}::{}\n",
                                     command.name(),
                                     commandErrorString(command.messageID)));
+                    // a refused federate takes no further part, so it must not hold up the
+                    // initialization or disconnect of the other federates on this core
+                    auto lfed = loopFederates.find(command.name());
+                    if (lfed != loopFederates.end()) {
+                        lfed->refused = true;
+                        lfed->state = OperatingState::DISCONNECTED;
+                    }
                 } else {
                     if (checkActionFlag(command, reset_init_flag) &&
                         !fed->global_id.load().isValid()) {
@@ -3353,6 +3370,10 @@ void CommonCore::processPriorityCommand(ActionMessage&& command)
                     }
                     fed->global_id = command.dest_id;
                     loopFederates.addSearchTerm(command.dest_id, command.name());
+                    auto fedInfo = loopFederates.find(command.name());
+                    if (fedInfo != loopFederates.end()) {
+                        fedInfo->registration = command.counter;
+                    }
                     if (!keyFed.isValid()) {
                         keyFed = fed->global_id;
                     }
@@ -4930,6 +4951,8 @@ void CommonCore::processDisconnectCommand(ActionMessage& cmd)
                     const bool alreadyTerminating = (cstate == BrokerState::TERMINATING);
                     if ((!checkAndProcessDisconnect()) || preOperating || alreadyTerminating) {
                         cmd.setAction(CMD_DISCONNECT_FED);
+                        // lets the brokers tell it from a later registration of the federate
+                        cmd.counter = fed->registration;
                         transmit(parent_route_id, cmd);
                         if ((preOperating || alreadyTerminating ||
                              minFederateState() != OperatingState::DISCONNECTED ||
@@ -5437,9 +5460,12 @@ void CommonCore::sendDisconnect(action_message_def::action_t disconnectType)
     if (filterFed != nullptr) {
         filterFed->handleMessage(bye);
     }
-    ActionMessage disconnect(CMD_DISCONNECT);
-    disconnect.source_id = global_broker_id_local;
-    transmit(parent_route_id, disconnect);
+    // a core that was never given an id has nothing at its parent to disconnect
+    if (global_broker_id_local != parent_broker_id && global_broker_id_local.isValid()) {
+        ActionMessage disconnect(CMD_DISCONNECT);
+        disconnect.source_id = global_broker_id_local;
+        transmit(parent_route_id, disconnect);
+    }
 }
 
 bool CommonCore::checkForLocalPublication(ActionMessage& cmd)

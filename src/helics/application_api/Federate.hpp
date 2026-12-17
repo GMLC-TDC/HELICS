@@ -847,7 +847,11 @@ received
     void completeOperation();
 
   private:
-    void getCore(const FederateInfo& fedInfo);
+    /** get or create the core for the federate; returns true if it created a new core*/
+    bool getCore(const FederateInfo& fedInfo);
+    /** register the federate; if the core was made for it and the federate is refused, the core
+    disconnects before the failure is thrown*/
+    void registerFederateOnCore(const FederateInfo& fedInfo, bool newCore);
     /** function to get the core into a valid state*/
     void verifyCore();
     /** function to register the federate with the core*/

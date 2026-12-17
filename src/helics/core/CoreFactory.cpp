@@ -298,9 +298,14 @@ std::shared_ptr<Core> create(CoreType type, std::string_view coreName, int argc,
     return core;
 }
 
-std::shared_ptr<Core>
-    FindOrCreate(CoreType type, std::string_view coreName, std::vector<std::string> args)
+std::shared_ptr<Core> FindOrCreate(CoreType type,
+                                   std::string_view coreName,
+                                   std::vector<std::string> args,
+                                   bool* created)
 {
+    if (created != nullptr) {
+        *created = false;
+    }
     std::shared_ptr<Core> core = findCore(coreName);
     if (core) {
         return core;
@@ -309,18 +314,22 @@ std::shared_ptr<Core>
     core->configureFromVector(std::move(args));
 
     if (!registerCore(core, type)) {
-        core = findCore(coreName);
-        if (core) {
-            return core;
-        }
+        return findCore(coreName);
     }
-
+    if (created != nullptr) {
+        *created = true;
+    }
     return core;
 }
 
-std::shared_ptr<Core>
-    FindOrCreate(CoreType type, std::string_view coreName, std::string_view configureString)
+std::shared_ptr<Core> FindOrCreate(CoreType type,
+                                   std::string_view coreName,
+                                   std::string_view configureString,
+                                   bool* created)
 {
+    if (created != nullptr) {
+        *created = false;
+    }
     std::shared_ptr<Core> core = findCore(coreName);
     if (core) {
         return core;
@@ -329,17 +338,20 @@ std::shared_ptr<Core>
     core->configure(configureString);
 
     if (!registerCore(core, type)) {
-        core = findCore(coreName);
-        if (core) {
-            return core;
-        }
+        return findCore(coreName);
     }
-
+    if (created != nullptr) {
+        *created = true;
+    }
     return core;
 }
 
-std::shared_ptr<Core> FindOrCreate(CoreType type, std::string_view coreName, int argc, char* argv[])
+std::shared_ptr<Core>
+    FindOrCreate(CoreType type, std::string_view coreName, int argc, char* argv[], bool* created)
 {
+    if (created != nullptr) {
+        *created = false;
+    }
     std::shared_ptr<Core> core = findCore(coreName);
     if (core) {
         return core;
@@ -348,12 +360,11 @@ std::shared_ptr<Core> FindOrCreate(CoreType type, std::string_view coreName, int
 
     core->configureFromArgs(argc, argv);
     if (!registerCore(core, type)) {
-        core = findCore(coreName);
-        if (core) {
-            return core;
-        }
+        return findCore(coreName);
     }
-
+    if (created != nullptr) {
+        *created = true;
+    }
     return core;
 }
 
