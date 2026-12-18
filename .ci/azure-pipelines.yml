@@ -82,6 +82,14 @@ jobs:
     pool:
       vmImage: $[ variables['vmImage'] ]
     timeoutInMinutes: 70
+    variables:
+      BOOST_ROOT: $(Pipeline.Workspace)/ci-libs/boost
+      SCCACHE_DIR: $(Pipeline.Workspace)/sccache-dependencies
+      SCCACHE_RELEASE: "v0.20.1"
+      SCCACHE_IDLE_TIMEOUT: "0"
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      SCCACHE_AVAILABLE: "false"
+      DEPENDENCY_CACHE_REVISION: ""
 
     steps:
       - bash: sudo xcode-select --switch "${XCODE_PATH}/Contents/Developer"
@@ -89,19 +97,93 @@ jobs:
           XCODE_PATH: $[variables['xcode_path']]
         displayName: "Set XCode Path"
         condition: ne(variables['xcode_path'],'')
+      # Homebrew no longer publishes new Intel macOS bottles.
+      - task: Cache@2
+        continueOnError: true
+        inputs:
+          path: $(BOOST_ROOT)
+          key: '"boost-headers" | "5c1d40cb8e19adbf740a4ec2da35b3e58f3f5804b1dce44deb53df72193cbc6c"'
+          cacheHitVar: BOOST_CACHE_RESTORED
+        displayName: "Restore Boost cache"
+      - bash: >-
+          bash .github/actions/common/Windows/install-boost.sh 1.92.0
+          5c1d40cb8e19adbf740a4ec2da35b3e58f3f5804b1dce44deb53df72193cbc6c "$BOOST_ROOT"
+        condition: and(succeeded(), ne(variables.BOOST_CACHE_RESTORED, 'true'))
+        displayName: "Install Boost headers"
       - bash: |
-          brew install swig zeromq boost
-        displayName: "Install dependencies"
+          set -euo pipefail
+          package="sccache-${SCCACHE_RELEASE}-x86_64-apple-darwin"
+          archive="${AGENT_TEMPDIRECTORY}/${package}.tar.gz"
+          tool_dir="${AGENT_TEMPDIRECTORY}/${package}"
+          sha256='9e828824e52e12bd9c164859e893f0fb344cb3811faf7ea708f3c718d108c100'
+          if curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 120 \
+              --output "$archive" "https://github.com/mozilla/sccache/releases/download/${SCCACHE_RELEASE}/${package}.tar.gz" &&
+              printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 -c - &&
+              tar -xzf "$archive" -C "$AGENT_TEMPDIRECTORY" &&
+              "$tool_dir/sccache" --version && mkdir -p "$SCCACHE_DIR"; then
+            echo "##vso[task.prependpath]$tool_dir"
+            echo '##vso[task.setvariable variable=SCCACHE_AVAILABLE]true'
+          else
+            echo '##vso[task.logissue type=warning]Unable to install sccache. Building without a compiler cache.'
+          fi
+        displayName: "Install sccache"
+      - bash: |
+          set -o pipefail
+          # Include dependency pins, build recipes, and the selected Xcode/SDK in the cache key.
+          if revision=$({
+              git rev-parse HEAD:ThirdParty HEAD:config/cmake HEAD:CMakeLists.txt &&
+              xcodebuild -version &&
+              xcrun clang --version &&
+              xcrun --sdk macosx --show-sdk-build-version &&
+              cmake --version &&
+              uname -m
+            } | shasum -a 256); then
+            echo "##vso[task.setvariable variable=DEPENDENCY_CACHE_REVISION]${revision%% *}"
+          else
+            echo '##vso[task.logissue type=warning]Could not identify dependency revisions. Skipping Azure compiler cache restore.'
+          fi
+        condition: and(succeeded(), eq(variables['SCCACHE_AVAILABLE'], 'true'))
+        displayName: "Identify dependency revisions"
+      - task: Cache@2
+        continueOnError: true
+        condition: and(succeeded(), ne(variables['DEPENDENCY_CACHE_REVISION'], ''))
+        inputs:
+          path: $(SCCACHE_DIR)
+          key: >-
+            "sccache-appleclang-release-v1" | "$(SCCACHE_RELEASE)" | "$(vmImage)" | "$(DEPENDENCY_CACHE_REVISION)"
+            | .ci/azure-pipelines.yml | .github/actions/common/Windows/cache-dependencies.cmake
+            | scripts/setup-helics-ci-options.sh | scripts/ci-build.sh
+        displayName: "Restore dependency compiler cache"
+      - bash: |
+          if sccache --start-server; then
+            echo '##vso[task.setvariable variable=HELICS_CI_COMPILER_LAUNCHER]sccache'
+          else
+            echo '##vso[task.logissue type=warning]Unable to start sccache. Building without a compiler cache.'
+          fi
+        condition: and(succeeded(), eq(variables['SCCACHE_AVAILABLE'], 'true'))
+        displayName: "Start compiler cache"
       - bash: |
           unset VCPKG_ROOT
+          export CC="$(xcrun --find clang)"
+          export CXX="$(xcrun --find clang++)"
           source scripts/setup-helics-ci-options.sh
           mkdir -p build && cd build
           ../scripts/ci-build.sh
         env:
           MAKEFLAGS: "-j 4"
           CMAKE_GENERATOR: "Unix Makefiles"
-          USE_SWIG: "true"
+          DISABLE_INTERFACES: "Java"
+          ZMQ_SUBPROJECT: "true"
+          ZMQ_FORCE_SUBPROJECT: "true"
+          JOB_OPTION_FLAGS: "-DCMAKE_PROJECT_INCLUDE:FILEPATH=$(Build.SourcesDirectory)/.github/actions/common/Windows/cache-dependencies.cmake"
         displayName: "Build HELICS"
+
+      - bash: |
+          sccache --show-stats
+          sccache --stop-server
+        condition: and(succeededOrFailed(), eq(variables['HELICS_CI_COMPILER_LAUNCHER'], 'sccache'))
+        continueOnError: true
+        displayName: "Report compiler cache statistics"
 
       - bash: ../scripts/run-ci-tests.sh "$TEST_CONFIG"
         env:

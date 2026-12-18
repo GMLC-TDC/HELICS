@@ -7,7 +7,7 @@ The CI configuration is defined in the repository. This page summarizes the jobs
 Pushes (except `pre-commit/*`) and pull requests targeting `main` run the primary build-and-test matrix:
 
 - Linux containers: Ubuntu 24.04 default, GCC 11, Clang 15, and Clang 18. The Ubuntu default and GCC 11 jobs enable MPI and encryption.
-- macOS 15 and macOS 26 on Intel runners.
+- macOS 15 and macOS 26 on Intel runners. Builds use cached Boost 1.92 headers and sccache for third-party compilation, including the bundled ZeroMQ library. The Java interface is disabled on these jobs.
 - Windows: Visual Studio 2022 32-bit and 64-bit, plus Visual Studio 2026 64-bit.
 
 The daily pipeline runs the full Linux test suite, a Linux build using ZeroMQ as a subproject, and a 64-bit Visual Studio 2022 build. Windows jobs use Boost 1.83.
