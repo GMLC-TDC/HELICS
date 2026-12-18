@@ -99,6 +99,7 @@ inline std::string getCPUModel()
 #endif
 
 #if defined(WIN32) || defined(_WIN32) || defined(_WIN64)
+#    include <bit>
 #    include <windows.h>
 
 std::uint64_t getTotalSystemMemory()
@@ -111,16 +112,15 @@ std::uint64_t getTotalSystemMemory()
 
 std::string os_info()
 {
-    NTSTATUS(WINAPI * RtlGetVersion)(LPOSVERSIONINFOEXW);
-    OSVERSIONINFOEXW osInfo;
+    using RtlGetVersionFunction = NTSTATUS(WINAPI*)(LPOSVERSIONINFOW);
     std::string winVer = "WINDOWS ";
     auto module = GetModuleHandleA("ntdll");
     if (module != nullptr) {
-        *(reinterpret_cast<FARPROC*>(&RtlGetVersion)) = GetProcAddress(module, "RtlGetVersion");
-
-        if (nullptr != RtlGetVersion) {
-            osInfo.dwOSVersionInfoSize = sizeof(osInfo);
-            RtlGetVersion(&osInfo);
+        const auto rtlGetVersion =
+            std::bit_cast<RtlGetVersionFunction>(GetProcAddress(module, "RtlGetVersion"));
+        OSVERSIONINFOW osInfo{};
+        osInfo.dwOSVersionInfoSize = sizeof(osInfo);
+        if (rtlGetVersion != nullptr && rtlGetVersion(&osInfo) == 0) {
             winVer +=
                 std::to_string(osInfo.dwMajorVersion) + '.' + std::to_string(osInfo.dwMinorVersion);
         }

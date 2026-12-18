@@ -27,6 +27,8 @@ Everything within a major version number should be code compatible (with the exc
 
 - Fixed a build-order error when compiling against the C++ shared library with Ninja.
 - Migrated MSYS2 CI and installation instructions to UCRT64 after the legacy MINGW64 packages began to disappear. CI checks both MinGW Makefiles with bundled ZeroMQ and MSYS Makefiles with packaged ZeroMQ.
+- Fixed bundled ZeroMQ builds with modern MinGW toolchains by defaulting to the Windows epoll implementation required for IPC support.
+- Fixed a strict-aliasing warning in the Windows system-version lookup.
 - Fixed a timing deadlock when a federate receives both values and delayed messages across cores (#2524).
 - Fixed an intermittent time-grant deadlock when a federate uses `wait_for_current_time_update` and its broker receives a stale event-time bound.
 - Corrected query names, response types, and usage examples in the query guide. A system test now checks the guide against a running federation.
