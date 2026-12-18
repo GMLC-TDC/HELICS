@@ -24,7 +24,7 @@ GitHub Actions runs the following repository workflows:
 
 - Static analysis (`cpplint` on pushes and pull requests to `main`, and `clang-tidy` on pull requests).
 - A Clang 22 C++26 build and smoke-test job on pushes and pull requests to `main`.
-- MSYS2 builds using both MinGW and MSYS Makefiles on pull requests to `main`, relevant branch pushes, and a daily schedule.
+- MSYS2 UCRT64 builds on pull requests to `main`, relevant branch pushes, and a daily schedule. Both use native Windows GCC and run the core and network CI tests. The MinGW Makefiles job exercises `mingw32-make`, Windows command-shell build rules, and the bundled ZeroMQ library. The MSYS Makefiles job exercises MSYS `make`, POSIX shell build rules, and the ZeroMQ package from MSYS2.
 - Code coverage on `main` pushes and scheduled runs; pull-request coverage runs for branches whose names begin with `coverage_`.
 - Address, memory, and thread sanitizer builds on the daily schedule.
 - Scheduled benchmark and release-artifact builds, plus release packaging when a GitHub release is published. The macOS jobs use `macos-26` on Apple silicon.
