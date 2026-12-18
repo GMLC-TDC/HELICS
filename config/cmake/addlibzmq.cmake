@@ -54,11 +54,12 @@ set(ZEROMQ_CMAKECONFIG_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/ZeroMQ CACHE IN
 set(COMPILER_SUPPORTS_CXX11 ON)
 set(ZMQ_HAVE_NOEXCEPT ON)
 
-# On Windows, the bundled libzmq only defaults to epoll on MSVC. MinGW also
-# needs wepoll for IPC support. Wepoll supports Windows Vista and newer.
+# On Windows, the bundled libzmq only defaults to epoll on MSVC. MinGW also needs wepoll for IPC
+# support. Wepoll supports Windows Vista and newer.
 if(MINGW AND "${POLLER}" STREQUAL "")
     if((DEFINED ZMQ_WIN32_WINNT AND ZMQ_WIN32_WINNT GREATER_EQUAL "0x0600")
-       OR (NOT DEFINED ZMQ_WIN32_WINNT AND CMAKE_SYSTEM_VERSION VERSION_GREATER_EQUAL "6.0"))
+       OR (NOT DEFINED ZMQ_WIN32_WINNT AND CMAKE_SYSTEM_VERSION VERSION_GREATER_EQUAL "6.0")
+    )
         set(POLLER "epoll")
     endif()
 endif()
