@@ -180,144 +180,75 @@ there may be additional build information if a non tagged version is built.
 
 ## MSYS2
 
-MSYS2 provides a Linux like terminal environment on your Windows system. MSYS2 can be installed from [here](https://www.msys2.org/). Once MSYS2 has been installed start up msys2.exe. Follow first time updates as described on the MSYS2 website.
+MSYS2 provides a Unix-like terminal environment on Windows. Install [MSYS2](https://www.msys2.org/), open the UCRT64 shell (the GCC environment using the Universal C Runtime), and follow the [MSYS2 update instructions](https://www.msys2.org/docs/updating/). MSYS2 is phasing out the legacy MINGW64 environment, so use the UCRT64 packages for new installations.
 
 ### Using pacman package manager
 
-HELICS is available on the Mingw-32 and Mingw-64 environments through the MSYS2 repositories. From the MINGW64 shell
+HELICS is available as an MSYS2 package. Run the following command from an up-to-date UCRT64 shell.
 
 ```bash
-$ pacman -Sy mingw64/mingw-w64-x86_64-helics
-:: Synchronizing package databases...
- mingw32               453.3 KiB  2.86 MiB/s 00:00 [#####################] 100%
- mingw32.sig           119.0   B  0.00   B/s 00:00 [#####################] 100%
- mingw64               456.0 KiB  2.77 MiB/s 00:00 [#####################] 100%
- mingw64.sig           119.0   B  0.00   B/s 00:00 [#####################] 100%
- msys                  185.9 KiB  1804 KiB/s 00:00 [#####################] 100%
- msys.sig              119.0   B  0.00   B/s 00:00 [#####################] 100%
-resolving dependencies...
-looking for conflicting packages...
-
-Packages (8) mingw-w64-x86_64-gcc-libs-9.2.0-2  mingw-w64-x86_64-gmp-6.2.0-1
-             mingw-w64-x86_64-libsodium-1.0.18-1
-             mingw-w64-x86_64-libwinpthread-git-8.0.0.5574.33e5a2ac-1
-             mingw-w64-x86_64-mpc-1.1.0-1  mingw-w64-x86_64-mpfr-4.0.2-2
-             mingw-w64-x86_64-zeromq-4.3.2-1  mingw-w64-x86_64-helics-2.4.0-1
-
-Total Download Size:    9.17 MiB
-Total Installed Size:  65.78 MiB
-
-:: Proceed with installation? [Y/n] y
-
+pacman -S mingw-w64-ucrt-x86_64-helics
 ```
 
-you will be asked to proceed with installation, answering `y` will install HELICS and the required dependencies.
+Confirm the installation when prompted. The UCRT64 shell includes `/ucrt64/bin` on its `PATH`, so you can verify the installed version directly.
 
 ```bash
-$ helics_broker --version
-2.4.0 (2020-02-16)
+helics_broker --version
 ```
 
-The helics apps and libraries are now installed, and can be updated when HELICS gets an update. For the MINGw32 use
-
-```bash
-$ pacman -Sy mingw32/mingw-w64-i686-helics
-```
-
-if you are installing both the 32 and 64 bit versions or just want a simpler command to type
-
-```bash
-$ pacboy -Sy helics
-:: Synchronizing package databases...
-```
-
-if the python interface is needed on MSYS2 it can be installed through pip but requires some setup first.
-
-```bash
-$export CMAKE_GENERATOR="MSYS Makefiles"
-$pip install helics
-```
-
-This will install the HELICS python extension in the correct location. The pacman package should be installed first
+The HELICS apps and libraries will be updated by subsequent full MSYS2 updates. For the Python interface, see the [PyHELICS installation guide](https://python.helics.org/installation/) and the [MSYS2 Python documentation](https://www.msys2.org/docs/python/) for requirements specific to the MSYS2 Python distribution.
 
 ### Building HELICS From Source on Windows with MSYS2
 
-After MSYS2 has been successfully updated Some packages need to be installed in order to configure and build HELICS. The following packages need to be installed:
-
-- base-devel
-- mingw-w64-x86_64-toolchain
-- git
-- mingw-w64-x86_64-CMake
-- mingw-w64-x86_64-boost
-- mingw-w64-x86_64-qt6 (only if you want to be able to run cmake-gui which this guide recommends.)
-- mingw-w64-x86_64-zeromq
-
-All packages can be installed by typing the following:
+After updating MSYS2, install the tools and dependencies from the UCRT64 shell.
 
 ```bash
-$ pacman -Sy base-devel mingw-w64-x86_64-toolchain git mingw-w64-x86_64-CMake mingw-w64-x86_64-boost mingw-w64-x86_64-qt5 mingw-w64-x86_64-zeromq
+pacman -S --needed git make mingw-w64-ucrt-x86_64-toolchain \
+    mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-boost \
+    mingw-w64-ucrt-x86_64-zeromq
 ```
 
-For base-devel and mingw-w64-x86_64-toolchain you may have to hit enter for installing all packages that are part of the group package. The qt5 package is quite large, if you are only using it once it might be faster to use ccmake which is a text based interface to CMake. After all the packages have been installed has been done /mingw64/bin must be in the PATH environment variable. If it isn't then it must be added. Please note that this is only necessary if you are compiling in MSYS2 shell. If you are compiling in the MSYS2 MINGW-64bit shell then /mingw64/bin will be automatically added to the PATH environment variable. If not
-
-```bash
-$ export PATH=$PATH:/mingw64/bin
-```
+Accept the default selection when prompted to install the toolchain group. The UCRT64 environment places its native Windows compiler, CMake and libraries ahead of the MSYS tools on `PATH`. Use the UCRT64 shell throughout the build so these libraries and tools come from the same environment.
 
 #### Download HELICS Source Code
 
-Now that the MSYS2 environment has been setup and all prerequisite packages have been installed the source code can be compiled and installed. The HELICS source code can be cloned from GitHub by performing the following:
+Clone HELICS and its submodules.
 
 ```bash
-$ git clone https://github.com/GMLC-TDC/HELICS.git
+git clone --recursive https://github.com/GMLC-TDC/HELICS.git
+cd HELICS
 ```
-
-git will clone the source code into a folder in the current working directory called HELICS. This path will be referred to by this guide as HELICS_ROOT_DIR.
 
 #### Compiling HELICS From Source
 
-Change directories to HELICS_ROOT_DIR. Create a directory called helics-build. This can be accomplished by using the mkdir command. cd into this directory. Now type the following:
+From the HELICS source directory, configure a Release build using MSYS Makefiles and the ZeroMQ package installed above. Set the installation directory to a location of your choice, such as an `install` directory in the checkout.
 
 ```bash
-$ cmake-gui ../
+cmake -S . -B build -G "MSYS Makefiles" -DCMAKE_BUILD_TYPE=Release \
+    -DHELICS_USE_SYSTEM_ZEROMQ_ONLY=ON \
+    -DCMAKE_INSTALL_PREFIX="$(cygpath -m "$PWD/install")"
+cmake --build build --parallel 4
+cmake --install build
 ```
 
-If this fails that is because mingw-w64-x86_64-qt5 was not installed. If you did install it the CMake gui window should pop up. click the Advanced check box next to the search bar. Then click Configure. A window will pop up asking you to specify the generator for this project. Select "MSYS Makefiles" from the dropdown menu. The native compilers can be used and will most likely default to gcc. The compilers can also be specified manually. Select Finish; once the configure process completes finished several variables will show up highlighted in red. Since this is the first time setup the Boost and ZeroMQ library. Below are the following CMake variables that could to be verified.
+To configure using a graphical interface, install `mingw-w64-ucrt-x86_64-cmake-gui` and select the same generator and options. Enable `HELICS_BUILD_CXX_SHARED_LIB` when building HELICS for a project such as GridLAB-D that uses the C++ shared library.
 
-- `HELICS_ENABLE_CXX_SHARED_LIB` should be checked if you are using HELICS with GridLAB-D, GridLAB-D dynamically links with the shared c++ library of HELICS, the default is off so you would need to change it
-
-For others the advanced checkbox can be selected to see some other variables
-
-- Boost_INCLUDE_DIR C:/msys64/mingw64/include
-- Boost_LIBRARY_DIR_DEBUG/RELEASE C:/msys64/mingw64/bin
-- CMake_INSTALL_PREFIX /usr/local or location of your choice
-- ZeroMQ_INCLUDE_DIR C:/msys64/mingw64/include
-- ZeroMQ_INSTALL_PATH C:/msys64/mingw64
-- ZeroMQ_LIBRARY C:/msys64/mingw64/bin/libzmq.dll.a
-- ZeroMQ_ROOT_DIR C:/msys64/mingw64
-
-Once these CMake variables have been correctly verified click Configure if anything was changed. Once that is complete click Generate then once that is complete the CMake-gui can be closed.
-
-Back in the MSYS2 command window\[ make sure you are in the build directory\] type:
+The other GNU Make generator tested in HELICS CI is `MinGW Makefiles`, which invokes native `mingw32-make` and Windows command-shell build rules. To build with this generator and compile the bundled ZeroMQ, use a separate build directory. The `mingw-w64-ucrt-x86_64-zeromq` package is optional for this build.
 
 ```bash
-$ make -j x
+pacman -S --needed mingw-w64-ucrt-x86_64-make
+cmake -S . -B build-mingw -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release \
+    -DHELICS_ZMQ_FORCE_SUBPROJECT=ON
+cmake --build build-mingw --parallel 4
 ```
 
-where x is the number of threads you can give the make process to speed up the build. Then once that is complete type: `make -j` will just use the number of cores you have available
+Add the installed HELICS `bin` directory to `PATH` when running its apps, keeping `/ucrt64/bin` available for dependencies. This installation directory is referred to as `HELICS_INSTALL` when configuring GridLAB-D.
 
-```bash
-$ make install
-```
-
-unless you changed the value of CMake_INSTALL_PREFIX everything the default install location /usr/local/helics_2_1_0. This install path will be referred to as HELICS_INSTALL for the sections related to GridLab-D.
 If you want to build Gridlab-d on Windows with HELICS see [Building with HELICS](http://gridlab-d.shoutwiki.com/wiki/Building_GridLAB-D_on_Windows_with_MSYS2#Building_with_the_HELICS_Library). Please use branch feature/1179 to build with HELICS 2.1 or later instead of the branch listed.
 
 #### Compiling with clang
 
-Clang does not work to compile on MSYS2 at this time. It has in the past but there are various issues with the clang standard library on MSYS yet so this will be updated if the situation changes. It is getting closer as of (1/30/2020) Mostly it compiles when linked with Libc++ and libc++abi, but there seems to be some missing functions as of yet, so cannot be used other than for some warning checks.
-
-For building with clang using libc++, CMake 3.18+ must be used.
+MSYS2 also provides the CLANG64 environment, which uses Clang and libc++. See [MSYS2 environments](https://www.msys2.org/docs/environments/) for its compiler and package details. The HELICS MSYS2 CI builds use GCC and libstdc++ in UCRT64.
 
 ## Building with mingw
 
