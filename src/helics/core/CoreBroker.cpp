@@ -3761,7 +3761,10 @@ void CoreBroker::processBrokerDisconnect(ActionMessage& command, BasicBrokerInfo
                 }
                 brk->_sent_disconnect_ack = true;
             }
-            if ((!isRootc) && (getBrokerState() < BrokerState::OPERATING)) {
+            // in a dynamic federation the root needs it while running too, to tell when a subbroker
+            // kept for a rejoin is empty; a lost one is reported by disconnectLostBroker
+            const bool tellRoot = dynamicFederation && !checkActionFlag(command, error_flag);
+            if (!isRootc && (getBrokerState() < BrokerState::OPERATING || tellRoot)) {
                 command.setAction((brk->_core) ? CMD_DISCONNECT_CORE : CMD_DISCONNECT_BROKER);
                 transmit(parent_route_id, command);
             }
@@ -3861,21 +3864,18 @@ bool CoreBroker::isEmptySubbroker(const BasicBrokerInfo& brk) const
     if (brk._core || brk._nonLocal || brk.state >= ConnectionState::ERROR_STATE) {
         return false;
     }
-    bool hadChildren{false};
+    // every core below it, at any depth, has it as parent here; the brokers in between that kept
+    // only lost cores stay connected for a rejoin, so only the cores count
+    bool hadCores{false};
     for (const auto& child : mBrokers) {
-        if (child.parent == brk.global_id && child.global_id != brk.global_id) {
+        if (child.parent == brk.global_id && child._core) {
             if (child.state < ConnectionState::DISCONNECTED) {
                 return false;
             }
-            hadChildren = true;
+            hadCores = true;
         }
     }
-    if (!hadChildren) {
-        return false;
-    }
-    return std::ranges::none_of(mFederates, [&brk](const auto& fed) {
-        return fed.parent == brk.global_id && fed.state < ConnectionState::ERROR_STATE;
-    });
+    return hadCores;
 }
 
 bool CoreBroker::releaseEmptySubbrokers()

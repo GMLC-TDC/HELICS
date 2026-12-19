@@ -372,7 +372,7 @@ class CoreBroker: public Broker, public BrokerBase {
     void disconnectLostBroker(BasicBrokerInfo& brk);
     /** tell the parent about every connection of this broker that is gone*/
     void reportDisconnectedChildren();
-    /** check if a subbroker had connections and all of them are gone*/
+    /** check if a subbroker had cores and all of them are gone*/
     bool isEmptySubbroker(const BasicBrokerInfo& brk) const;
     /** disconnect the empty subbrokers once nothing else is connected; returns true if any were
     disconnected*/

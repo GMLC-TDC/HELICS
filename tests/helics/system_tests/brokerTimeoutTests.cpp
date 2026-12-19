@@ -1000,16 +1000,24 @@ TEST(broker_timeout, core_fail_subbroker_error_from_older_subbroker)
     brk->disconnect();
 }
 
-// a dynamic subbroker is told by the root that its only core is lost; it stays up for the federate
-// to rejoin through it and leaves once the rest of the federation is done
-static void loseOnlyCoreOfSubbroker(const std::string& tag, bool rejoin)
+// a dynamic subbroker, levels below the root, is told by the root that its only core is lost; it
+// stays up for the federate to rejoin through it and leaves once the rest of the federation is
+// done. With more than one level a federate on the first subbroker leaves first, so the subbrokers
+// in between have nothing left either
+static void loseOnlyCoreOfSubbroker(const std::string& tag, bool rejoin, int levels = 1)
 {
     auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
                                              "--dynamic --timeout=1s --tick=200ms -f 2");
     brk->connect();
-    auto sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
-                                             "--dynamic --broker=" + brk->getIdentifier());
-    sub->connect();
+    std::vector<std::shared_ptr<helics::Broker>> subs;
+    for (int ii = 0; ii < levels; ++ii) {
+        const auto& parent = subs.empty() ? brk : subs.back();
+        subs.push_back(
+            helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                          "--dynamic --broker=" + parent->getIdentifier()));
+        subs.back()->connect();
+    }
+    auto sub = subs.back();
 
     helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
     fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
@@ -1021,6 +1029,14 @@ static void loseOnlyCoreOfSubbroker(const std::string& tag, bool rejoin)
     fedInfo.setFlagOption(HELICS_FLAG_REENTRANT);
     auto Fed2 = std::make_shared<helics::ValueFederate>("fed2", fedInfo);
 
+    std::unique_ptr<helics::ValueFederate> Fed3;
+    if (levels > 1) {
+        fedInfo.coreName = "onlymid" + tag;
+        fedInfo.coreInitString = "--broker=" + subs.front()->getIdentifier();
+        fedInfo.setFlagOption(HELICS_FLAG_REENTRANT, false);
+        Fed3 = std::make_unique<helics::ValueFederate>("fed3", fedInfo);
+        Fed3->enterExecutingModeAsync();
+    }
     Fed1->setFlagOption(HELICS_HANDLE_OPTION_RECONNECTABLE);
     auto& in2 = Fed1->registerSubscription("pub2");
     Fed2->registerGlobalPublication<double>("pub2");
@@ -1028,6 +1044,10 @@ static void loseOnlyCoreOfSubbroker(const std::string& tag, bool rejoin)
     Fed1->enterExecutingModeAsync();
     Fed2->enterExecutingMode();
     Fed1->enterExecutingModeComplete();
+    if (Fed3) {
+        Fed3->enterExecutingModeComplete();
+        Fed3->finalize();
+    }
 
     auto core = Fed2->getCorePointer();
     auto tcr = std::dynamic_pointer_cast<helics::testcore::TestCore>(core);
@@ -1059,11 +1079,15 @@ static void loseOnlyCoreOfSubbroker(const std::string& tag, bool rejoin)
         }
     }
     Fed1->finalize();
-    // with nothing else left the root lets the subbroker go and both finish
-    EXPECT_TRUE(sub->waitForDisconnect(std::chrono::milliseconds(3000)));
+    // with nothing else left the root lets the subbrokers go and all finish
+    for (auto& subbroker : subs) {
+        EXPECT_TRUE(subbroker->waitForDisconnect(std::chrono::milliseconds(3000)));
+    }
     EXPECT_TRUE(brk->waitForDisconnect(std::chrono::milliseconds(3000)));
     core->disconnect();
-    sub->disconnect();
+    for (auto& subbroker : subs) {
+        subbroker->disconnect();
+    }
     brk->disconnect();
 }
 
@@ -1075,6 +1099,16 @@ TEST(broker_timeout, reentrant_fed_lost_only_core_of_subbroker_rejoin)
 TEST(broker_timeout, reentrant_fed_lost_only_core_of_subbroker_no_rejoin)
 {
     loseOnlyCoreOfSubbroker("nr", false);
+}
+
+TEST(broker_timeout, reentrant_fed_lost_only_core_two_subbrokers_down_rejoin)
+{
+    loseOnlyCoreOfSubbroker("rj2", true, 2);
+}
+
+TEST(broker_timeout, reentrant_fed_lost_only_core_two_subbrokers_down_no_rejoin)
+{
+    loseOnlyCoreOfSubbroker("nr2", false, 2);
 }
 
 // a core that stopped past the timeout (its process was frozen, say) runs again and leaves; the
