@@ -187,6 +187,7 @@ Use these queries on the calling federate. The input queries apply to value and 
 | `dependency_graph`       | object  | Dependencies among components under the broker.                                        |
 | `data_flow_graph`        | object  | Data connections among components under the broker.                                    |
 | `unconnected_interfaces` | object  | Unconnected interfaces reported by descendants.                                        |
+| `unknown_publications`   | array   | Publication names that inputs or links wait for and no federate has registered.        |
 | `queries`                | array   | Advertised query names.                                                                |
 | `version_all`            | object  | Version information from the broker and its descendants.                               |
 | `version`                | string  | HELICS library version.                                                                |
@@ -198,6 +199,8 @@ Use these queries on the calling federate. The input queries apply to value and 
 | `monitor`                | string  | Name of the federate used as a time monitor, or an empty string if none is configured. |
 
 The `time_monitor` query reports the current time observed from the monitor federate and returns `{}` when no monitor is configured. With an active monitor, the reply can contain an unquoted `federate` name and fail JSON parsing.
+
+On a broker, `unknown_publications/<prefix>` lists only the unknown publication names that start with `<prefix>`. A federate that registers its publications on demand can ask the root for `unknown_publications/<federate name>/` in an iterative initializing step and register what it gets before the root grants initializing mode. A reconnectable publication whose federate has left is listed as unknown while an input waits for it, so a reentrant federate gets it when it rejoins.
 
 ### Global values
 
