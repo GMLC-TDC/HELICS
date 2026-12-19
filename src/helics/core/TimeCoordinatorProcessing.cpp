@@ -310,7 +310,10 @@ std::tuple<FederateStates, MessageProcessingResult, bool>
             }
             break;
         case CMD_FORCE_TIME_GRANT: {
-            if (cmd.actionTime < timeCoord->getGrantedTime()) {
+            // a force grant for the time just granted is left over from a request that was
+            // granted without it
+            if (cmd.actionTime < timeCoord->getGrantedTime() ||
+                (timeGranted_mode && cmd.actionTime == timeCoord->getGrantedTime())) {
                 break;
             }
             timeCoord->processTimeMessage(cmd);
