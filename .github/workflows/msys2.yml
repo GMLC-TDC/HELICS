@@ -14,34 +14,46 @@ on:
       - 'mingw/**'
       - 'mingw64-**'
       - 'mingw-**'
+      - 'ucrt64/**'
+      - 'ucrt64-**'
   pull_request:
     branches: [ main ]
 
 jobs:
   build:
+    name: UCRT64 / ${{ matrix.gen }} (${{ matrix.zmq }})
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - { msystem: MINGW64, env: x86_64, gen: "MinGW Makefiles" }
-          - { msystem: MINGW64, env: x86_64, gen: "MSYS Makefiles" }
+          # Standalone Windows build rules (cmd.exe and mingw32-make), with bundled ZeroMQ.
+          - gen: "MinGW Makefiles"
+            make_package: mingw-w64-ucrt-x86_64-make
+            zmq: bundled ZeroMQ
+            zmq_package: ''
+            zmq_options: -DHELICS_ZMQ_SUBPROJECT=ON -DHELICS_ZMQ_FORCE_SUBPROJECT=ON
+          # MSYS shell build rules (/bin/sh and make), with pacman's ZeroMQ.
+          - gen: "MSYS Makefiles"
+            make_package: make
+            zmq: packaged ZeroMQ
+            zmq_package: mingw-w64-ucrt-x86_64-zeromq
+            zmq_options: -DHELICS_USE_SYSTEM_ZEROMQ_ONLY=ON
     defaults:
       run:
         shell: msys2 {0}
     steps:
     - uses: msys2/setup-msys2@v2
       with:
-        msystem: ${{matrix.msystem}}
+        msystem: UCRT64
+        update: true
         install: >-
           git
-          make
-          cmake
-          mingw-w64-${{matrix.env}}-toolchain
-          mingw-w64-${{matrix.env}}-make
-          mingw-w64-${{matrix.env}}-cmake
-          mingw-w64-${{matrix.env}}-ninja
-          mingw-w64-${{matrix.env}}-zeromq
-          mingw-w64-${{matrix.env}}-boost
+          mingw-w64-ucrt-x86_64-toolchain
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-boost
+          ${{ matrix.make_package }}
+          ${{ matrix.zmq_package }}
 
     - uses: actions/checkout@v7
       with:
@@ -61,8 +73,7 @@ jobs:
         DISABLE_INTERFACES: "Java"
         DISABLE_EXAMPLES: "true"
         CXX_STANDARD: 20
-        #ZMQ_SUBPROJECT: "true"
-        #ZMQ_FORCE_SUBPROJECT: "true"
+        JOB_OPTION_FLAGS: ${{ matrix.zmq_options }}
       run: |
         unset VCPKG_ROOT
         source scripts/setup-helics-ci-options.sh
@@ -73,10 +84,9 @@ jobs:
       working-directory: build
       env:
         TEST_TYPE: "ci"
-        CI_TEST_MATCH: "core-ci-tests"
+        CI_TEST_MATCH: "^(core|network)-ci-tests$"
       run: |
         source ../scripts/setup-helics-ci-options.sh
-        export CTEST_OPTIONS="--output-on-failure"
+        export CTEST_OPTIONS="--output-on-failure --no-tests=error"
         echo "Running CI tests with flags ${CI_TEST_FLAGS}"
         ../scripts/run-ci-tests.sh ${CI_TEST_FLAGS}
-      

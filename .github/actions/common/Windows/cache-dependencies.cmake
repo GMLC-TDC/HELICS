@@ -9,6 +9,8 @@ if(dependency_dir STREQUAL "libzmq" OR dependency_dir MATCHES "^googletest(/|$)"
 )
     set(CMAKE_C_COMPILER_LAUNCHER "$ENV{HELICS_CI_COMPILER_LAUNCHER}")
     set(CMAKE_CXX_COMPILER_LAUNCHER "$ENV{HELICS_CI_COMPILER_LAUNCHER}")
-    # Embedded debug information lets sccache cache Debug objects independently.
-    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+    if(MSVC)
+        # Embedded debug information lets sccache cache Debug objects independently.
+        set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+    endif()
 endif()
