@@ -194,6 +194,13 @@ TEST(core, systemInfo)
 
     EXPECT_FALSE(json["version"].is_null());
 
+#ifdef _WIN32
+    ASSERT_TRUE(json["os"].is_string());
+    const auto os = json["os"].get<std::string>();
+    EXPECT_TRUE(os.starts_with("WINDOWS "));
+    EXPECT_NE(os.find('.'), std::string::npos);
+#endif
+
     ASSERT_FALSE(json["cores"].is_null());
     for (const auto& coretype : json["cores"]) {
         auto cname = coretype.get<std::string>();
