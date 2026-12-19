@@ -11,7 +11,8 @@ url="https://github.com/GMLC-TDC/HELICS"
 license=('BSD')
 depends=("${MINGW_PACKAGE_PREFIX}-zeromq"
 )
-makedepends=("${MINGW_PACKAGE_PREFIX}-gcc"
+makedepends=("make"
+    "${MINGW_PACKAGE_PREFIX}-gcc"
     "${MINGW_PACKAGE_PREFIX}-cmake"
     "${MINGW_PACKAGE_PREFIX}-zeromq"
     "${MINGW_PACKAGE_PREFIX}-boost")
@@ -39,7 +40,8 @@ build() {
         ${MINGW_PREFIX}/bin/cmake \
         -G"MSYS Makefiles" \
         -DCMAKE_INSTALL_PREFIX=${MINGW_PREFIX} \
-        -DBUILD_SHARED_LIBS=ON \
+        -DHELICS_BUILD_CXX_SHARED_LIB=ON \
+        -DHELICS_USE_SYSTEM_ZEROMQ_ONLY=ON \
         -DHELICS_ENABLE_SUBMODULE_UPDATE=OFF ${extra_config} \
         ..
 
