@@ -1,10 +1,5 @@
 #!/bin/bash
 
-if [[ "$SET_MSYS_PATH" == "true" ]]; then
-    export PATH="/c/tools/msys64/mingw64/bin:$PATH"
-    echo "$PATH"
-fi
-
 test_match_regex='.*'
 test_exclude_regex=''
 while [[ $# -gt 0 ]]; do
