@@ -51,6 +51,7 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed a refused core or broker disconnecting the first core or broker registered with an operating root broker, and every federate below it. A core or broker that was refused never gets an id, and its final disconnect carried id 0, which the root read as the index of its first broker.
 - Fixed `helics_broker --autorestart` starting the second and later brokers without the `--name` and `--coretype` it was given, so they came back under a generated name and the default core type.
 - Fixed `helics_broker --autorestart` with `--logfile` writing nothing to the file after the first restart ("logger with name ... already exists"): the broker that ended still held its logger. The program now destroys the ended broker before it starts the next one.
+- Fixed a federate that finalizes while the federation ends in an error waiting in `finalize` forever. It had started to disconnect, so it ignored the error, and its core could stop without acknowledging the disconnect. A core now acknowledges the disconnect of every federate that has not finished before it stops.
 
 ## [3.7.1][] - 2026-11-22
 
