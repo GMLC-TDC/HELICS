@@ -286,6 +286,9 @@ void CommonCore::processDisconnect(bool skipUnregister)
             addActionMessage(CMD_STOP);
             return;
         }
+        // the parent will not acknowledge the federates still waiting on their disconnect once
+        // the core stops
+        acknowledgeFederateDisconnects();
         brokerDisconnect();
     }
     setBrokerState(BrokerState::TERMINATED);
@@ -293,6 +296,18 @@ void CommonCore::processDisconnect(bool skipUnregister)
         unregister();
     }
     (void)disconnection.trigger();
+}
+
+void CommonCore::acknowledgeFederateDisconnects()
+{
+    ActionMessage bye(CMD_DISCONNECT_FED_ACK);
+    bye.source_id = parent_broker_id;
+    for (auto fed : loopFederates) {
+        if (fed->getState() != FederateStates::FINISHED) {
+            bye.dest_id = fed->global_id.load();
+            fed->addAction(bye);
+        }
+    }
 }
 
 void CommonCore::disconnect()
@@ -4696,14 +4711,7 @@ void CommonCore::processTimingTick(ActionMessage& cmd)
             LOG_WARNING(global_broker_id_local,
                         getIdentifier(),
                         " disconnect Timer expired forcing disconnect");
-            ActionMessage bye(CMD_DISCONNECT_FED_ACK);
-            bye.source_id = parent_broker_id;
-            for (FedInfo fed : loopFederates) {
-                if (fed->getState() != FederateStates::FINISHED) {
-                    bye.dest_id = fed->global_id.load();
-                    fed->addAction(bye);
-                }
-            }
+            acknowledgeFederateDisconnects();
             addActionMessage(CMD_STOP);
         }
     }
@@ -4975,14 +4983,7 @@ void CommonCore::processDisconnectCommand(ActionMessage& cmd)
             break;
         case CMD_DISCONNECT_CORE_ACK:
             if ((cmd.dest_id == global_broker_id_local) && (cmd.source_id == higher_broker_id)) {
-                ActionMessage bye(CMD_DISCONNECT_FED_ACK);
-                bye.source_id = parent_broker_id;
-                for (auto fed : loopFederates) {
-                    if (fed->getState() != FederateStates::FINISHED) {
-                        bye.dest_id = fed->global_id.load();
-                        fed->addAction(bye);
-                    }
-                }
+                acknowledgeFederateDisconnects();
                 addActionMessage(CMD_STOP);
             }
             break;
