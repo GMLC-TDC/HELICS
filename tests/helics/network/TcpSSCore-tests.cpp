@@ -22,7 +22,9 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <future>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace std::literals::chrono_literals;
@@ -342,6 +344,77 @@ TEST(TcpSSCore, tcpSSComm_transmit_add_route)
     comm3.disconnect();
     comm2.disconnect();
     std::this_thread::sleep_for(100ms);
+}
+
+TEST(TcpSSCore, tcpSSComm_registration_priority)
+{
+    std::promise<void> txPaused;
+    std::promise<void> registrationQueued;
+    std::promise<helics::ActionMessage> ackReceived;
+    auto paused = txPaused.get_future();
+    auto queued = registrationQueued.get_future();
+    auto acknowledged = ackReceived.get_future();
+
+    helics::tcp::TcpCommsSS broker;
+    helics::tcp::TcpCommsSS client;
+    // Destroy the promise before the comms objects so even a failed assertion releases TX.
+    std::promise<void> resumeTx;
+    auto resume = resumeTx.get_future().share();
+
+    broker.loadTargetInfo("127.0.0.1", "");
+    broker.setName("broker");
+    broker.setServerMode(true);
+    broker.setPortNumber(TCP_BROKER_PORT_ALT);
+    broker.setFlag("allow_outgoing", false);  // Require the route to use the accepted socket.
+    broker.setTimeout(2s);
+
+    // Pause the transmit loop on a message to an unknown route.
+    broker.setLoggingCallback([&txPaused, resume](int, std::string_view, std::string_view message) {
+        if (message.starts_with("(tcpss) unknown message destination message dropped ack")) {
+            txPaused.set_value();
+            resume.wait();
+        }
+    });
+    broker.setCallback([&broker, &registrationQueued](const helics::ActionMessage& m) {
+        if (m.action() == helics::CMD_REG_BROKER) {
+            helics::route_id route(1);
+            broker.addRoute(route, m.getString(0));
+            helics::ActionMessage ack(helics::CMD_BROKER_ACK);
+            ack.name(m.name());
+            broker.transmit(route, std::move(ack));
+            registrationQueued.set_value();
+        }
+    });
+
+    client.loadTargetInfo("127.0.0.1", "127.0.0.1");
+    client.setName("client");
+    client.setServerMode(false);
+    client.setBrokerPort(TCP_BROKER_PORT_ALT);
+    client.setTimeout(2s);
+    client.setCallback([&ackReceived](helics::ActionMessage&& m) {
+        if (m.action() == helics::CMD_BROKER_ACK) {
+            ackReceived.set_value(std::move(m));
+        }
+    });
+
+    ASSERT_TRUE(broker.connect());
+    broker.transmit(helics::route_id(99), helics::CMD_ACK);
+    ASSERT_EQ(paused.wait_for(5s), std::future_status::ready);
+
+    ASSERT_TRUE(client.connect());
+    helics::ActionMessage registration(helics::CMD_REG_BROKER);
+    registration.name(client.getAddress());
+    registration.setStringData(client.getAddress());
+    client.transmit(helics::parent_route_id, registration);
+    ASSERT_EQ(queued.wait_for(5s), std::future_status::ready);
+
+    // The connection information, route request and ACK are all queued before TX resumes.
+    resumeTx.set_value();
+    ASSERT_EQ(acknowledged.wait_for(5s), std::future_status::ready);
+    EXPECT_EQ(acknowledged.get().name(), client.getAddress());
+
+    client.disconnect();
+    broker.disconnect();
 }
 
 TEST(TcpSSCore, tcpSSCore_initialization)

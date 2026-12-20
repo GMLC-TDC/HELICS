@@ -122,7 +122,12 @@ size_t TcpCommsSS::dataReceive(TcpConnection* connection, const char* data, size
         }
         if (isProtocolCommand(m)) {
             m.setExtraData(connection->getIdentifier());
-            txQueue.emplace(control_route, std::move(m));
+            if (m.messageID == CONNECTION_INFORMATION) {
+                // Record the socket before processing any priority route requests for it.
+                txQueue.emplacePriority(control_route, std::move(m));
+            } else {
+                txQueue.emplace(control_route, std::move(m));
+            }
         } else {
             if (ActionCallback) {
                 ActionCallback(std::move(m));
