@@ -3133,3 +3133,41 @@ TEST(broker_timeout, restarted_subbroker_lets_federates_in_below_its_minimum)
 {
     restartSubbroker("min", 3);
 }
+
+// a new subbroker that joins a running dynamic federation, unlike a replacement, keeps its
+// minimum federate count, so its federates enter together
+TEST(broker_timeout, late_subbroker_keeps_its_minimum)
+{
+    auto brk = helics::BrokerFactory::create(CORE_TYPE_TO_TEST, "--dynamic -f 1");
+    brk->connect();
+    helics::FederateInfo fedInfo(CORE_TYPE_TO_TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreName = "latesubcore0";
+    fedInfo.coreInitString = "--broker=" + brk->getIdentifier();
+    auto Fed0 = std::make_shared<helics::ValueFederate>("fed0", fedInfo);
+    Fed0->enterExecutingMode();
+
+    auto sub = helics::BrokerFactory::create(CORE_TYPE_TO_TEST,
+                                             "--dynamic --name=latesub -f 2 --broker=" +
+                                                 brk->getIdentifier());
+    ASSERT_TRUE(sub->connect());
+    fedInfo.coreInitString = "--broker=latesub";
+    fedInfo.coreName = "latesubcore1";
+    auto Fed1 = std::make_shared<helics::ValueFederate>("fed1", fedInfo);
+    Fed1->enterExecutingModeAsync();
+    EXPECT_FALSE(asyncDone(*Fed1, 500));
+
+    fedInfo.coreName = "latesubcore2";
+    auto Fed2 = std::make_shared<helics::ValueFederate>("fed2", fedInfo);
+    Fed2->enterExecutingModeAsync();
+    EXPECT_TRUE(asyncDone(*Fed1));
+    EXPECT_TRUE(asyncDone(*Fed2));
+    Fed1->enterExecutingModeComplete();
+    Fed2->enterExecutingModeComplete();
+
+    Fed2->finalize();
+    Fed1->finalize();
+    Fed0->finalize();
+    sub->disconnect();
+    brk->disconnect();
+}

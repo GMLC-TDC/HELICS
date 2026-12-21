@@ -577,10 +577,6 @@ void CoreBroker::brokerRegistration(ActionMessage&& command)
         if (globalDisconnect) {
             setActionFlag(brokerReply, global_disconnect_flag);
         }
-        if (dynamicFederation && currentBrokerState == BrokerState::OPERATING) {
-            // the broker joins a federation that has started
-            setActionFlag(brokerReply, dynamic_join_flag);
-        }
         transmit(route, brokerReply);
         LOG_CONNECTIONS(global_broker_id_local,
                         getIdentifier(),
@@ -613,6 +609,7 @@ bool CoreBroker::replaceDroppedBroker(ActionMessage& command)
     brk->_observer = checkActionFlag(command, observer_flag);
     brk->_disable_ping = checkActionFlag(command, slow_responding_flag);
     brk->initIterating = false;
+    brk->initGeneration = 0;
     routing_table[brk->global_id] = brk->route;
 
     ActionMessage brokerReply(CMD_BROKER_ACK);
@@ -632,6 +629,7 @@ bool CoreBroker::replaceDroppedBroker(ActionMessage& command)
         setActionFlag(brokerReply, global_disconnect_flag);
     }
     if (dynamicFederation && getBrokerState() == BrokerState::OPERATING) {
+        // the replacement drops the start counts it was given; a new broker keeps its own
         setActionFlag(brokerReply, dynamic_join_flag);
     }
     transmit(brk->route, brokerReply);
@@ -977,8 +975,8 @@ void CoreBroker::processPriorityCommand(ActionMessage&& command)
                 }
                 if (checkActionFlag(command, dynamic_join_flag) &&
                     getBrokerState() < BrokerState::OPERATING) {
-                    // the federation started without this broker, so the counts it was to wait
-                    // for at the start no longer apply; its federates join as they come
+                    // this broker takes the place of one dropped after the federation started, so
+                    // the counts it was to wait for at the start no longer apply
                     minFederateCount = 0;
                     minBrokerCount = 0;
                     minChildCount = 0;
