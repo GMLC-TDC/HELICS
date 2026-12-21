@@ -20,6 +20,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "gtest/gtest.h"
 #include <algorithm>
 #include <future>
+#include <mutex>
 #include <numeric>
 #include <string>
 #include <string_view>
@@ -35,8 +36,7 @@ using helics::Core;
 
 #define TCP_BROKER_PORT_STRING "33133"
 
-#define TCP_BROKER_PORT_ALT 33134
-#define TCP_BROKER_PORT_ALT_STRING "33134"
+constexpr int TCP_BROKER_PORT_ALT = 33134;
 
 TEST(TcpSSCore, tcpSSComms_broker)
 {
@@ -76,6 +76,7 @@ TEST(TcpSSCore, tcpSSComms_broker)
         }
     }
     EXPECT_EQ(counter, 1);
+    EXPECT_TRUE(confut.get());
 
     server->close();
     comm.disconnect();
@@ -135,12 +136,12 @@ TEST(TcpSSCore, tcpSSComms_broker_test_transmit)
     EXPECT_GE(counter, 1);
 
     EXPECT_GT(len.load(), 50U);
-    helics::ActionMessage rM;
-    auto loc = rM.depacketize(data.data(), static_cast<int>(len));
+    helics::ActionMessage receivedMessage;
+    auto loc = receivedMessage.depacketize(data.data(), static_cast<int>(len));
     if ((counter == 1) && (loc < len.load())) {
-        rM.depacketize(data.data() + loc, static_cast<int>(len.load() - loc));
+        receivedMessage.depacketize(data.data() + loc, static_cast<int>(len.load() - loc));
     }
-    EXPECT_TRUE(rM.action() == helics::action_message_def::action_t::cmd_ignore);
+    EXPECT_TRUE(receivedMessage.action() == helics::action_message_def::action_t::cmd_ignore);
     server->close();
     comm.disconnect();
     std::this_thread::sleep_for(100ms);
@@ -159,10 +160,10 @@ TEST(TcpSSCore, tcpSSComms_rx)
     std::mutex actguard;
     auto srv = AsioContextManager::getContextPointer();
     auto contextLoop = srv->startContextLoop();
-    comm.setCallback([&CommCounter, &act, &actguard](const helics::ActionMessage& m) {
+    comm.setCallback([&CommCounter, &act, &actguard](const helics::ActionMessage& message) {
         ++CommCounter;
-        std::lock_guard<std::mutex> lock(actguard);
-        act = m;
+        std::scoped_lock lock(actguard);
+        act = message;
     });
     comm.setBrokerPort(helics::network::DEFAULT_TCPSS_PORT);
     comm.setName("tests");
@@ -187,7 +188,7 @@ TEST(TcpSSCore, tcpSSComms_rx)
 
     std::this_thread::sleep_for(200ms);
     EXPECT_EQ(CommCounter, 1);
-    std::lock_guard<std::mutex> lock(actguard);
+    std::scoped_lock lock(actguard);
     EXPECT_TRUE(act.action() == helics::action_message_def::action_t::cmd_ack);
     txconn->close();
     comm.disconnect();
@@ -218,13 +219,13 @@ TEST(TcpSSCore, tcpSSComm_transmit_through)
     comm2.setPortNumber(helics::network::DEFAULT_TCPSS_PORT);
     comm2.setServerMode(true);
 
-    comm.setCallback([&counter, &act](const helics::ActionMessage& m) {
+    comm.setCallback([&counter, &act](const helics::ActionMessage& message) {
         ++counter;
-        act = m;
+        act = message;
     });
-    comm2.setCallback([&counter2, &act2](const helics::ActionMessage& m) {
+    comm2.setCallback([&counter2, &act2](const helics::ActionMessage& message) {
         ++counter2;
-        act2 = m;
+        act2 = message;
     });
     // need to launch the connection commands at the same time since they depend on each other in
     // this case
@@ -285,17 +286,17 @@ TEST(TcpSSCore, tcpSSComm_transmit_add_route)
     guarded<helics::ActionMessage> act2;
     guarded<helics::ActionMessage> act3;
 
-    comm.setCallback([&counter, &act](const helics::ActionMessage& m) {
+    comm.setCallback([&counter, &act](const helics::ActionMessage& message) {
         ++counter;
-        act = m;
+        act = message;
     });
-    comm2.setCallback([&counter2, &act2](const helics::ActionMessage& m) {
+    comm2.setCallback([&counter2, &act2](const helics::ActionMessage& message) {
         ++counter2;
-        act2 = m;
+        act2 = message;
     });
-    comm3.setCallback([&counter3, &act3](const helics::ActionMessage& m) {
+    comm3.setCallback([&counter3, &act3](const helics::ActionMessage& message) {
         ++counter3;
-        act3 = m;
+        act3 = message;
     });
 
     // need to launch the connection commands at the same time since they depend on each other in
@@ -375,12 +376,12 @@ TEST(TcpSSCore, tcpSSComm_registration_priority)
             resume.wait();
         }
     });
-    broker.setCallback([&broker, &registrationQueued](const helics::ActionMessage& m) {
-        if (m.action() == helics::CMD_REG_BROKER) {
+    broker.setCallback([&broker, &registrationQueued](const helics::ActionMessage& message) {
+        if (message.action() == helics::CMD_REG_BROKER) {
             helics::route_id route(1);
-            broker.addRoute(route, m.getString(0));
+            broker.addRoute(route, message.getString(0));
             helics::ActionMessage ack(helics::CMD_BROKER_ACK);
-            ack.name(m.name());
+            ack.name(message.name());
             broker.transmit(route, std::move(ack));
             registrationQueued.set_value();
         }
@@ -391,9 +392,9 @@ TEST(TcpSSCore, tcpSSComm_registration_priority)
     client.setServerMode(false);
     client.setBrokerPort(TCP_BROKER_PORT_ALT);
     client.setTimeout(2s);
-    client.setCallback([&ackReceived](helics::ActionMessage&& m) {
-        if (m.action() == helics::CMD_BROKER_ACK) {
-            ackReceived.set_value(std::move(m));
+    client.setCallback([&ackReceived](helics::ActionMessage&& message) {
+        if (message.action() == helics::CMD_BROKER_ACK) {
+            ackReceived.set_value(std::move(message));
         }
     });
 
@@ -462,11 +463,12 @@ TEST(TcpSSCore, tcpSSCore_initialization)
         EXPECT_GE(counter, 1);
 
         EXPECT_GT(len, 32U);
-        helics::ActionMessage rM;
-        helics::ActionMessage rM2;
-        auto used = rM.depacketize(data.data(), static_cast<int>(len.load()));
+        helics::ActionMessage connectionMessage;
+        helics::ActionMessage registrationMessage;
+        auto used = connectionMessage.depacketize(data.data(), static_cast<int>(len.load()));
         if (used < len.load()) {
-            auto use2 = rM2.depacketize(data.data() + used, static_cast<int>(len.load() - used));
+            auto use2 = registrationMessage.depacketize(data.data() + used,
+                                                        static_cast<int>(len.load() - used));
             if (use2 == 0) {
                 while (counter != 2) {
                     std::this_thread::sleep_for(100ms);
@@ -476,7 +478,8 @@ TEST(TcpSSCore, tcpSSCore_initialization)
                     }
                 }
             }
-            rM2.depacketize(data.data() + used, static_cast<int>(len.load() - used));
+            registrationMessage.depacketize(data.data() + used,
+                                            static_cast<int>(len.load() - used));
         } else {
             while (counter != 2) {
                 std::this_thread::sleep_for(100ms);
@@ -485,13 +488,16 @@ TEST(TcpSSCore, tcpSSCore_initialization)
                     break;
                 }
             }
-            rM2.depacketize(data.data() + used, static_cast<int>(len.load() - used));
+            registrationMessage.depacketize(data.data() + used,
+                                            static_cast<int>(len.load() - used));
         }
-        EXPECT_EQ(rM.name(), "core1");
-        EXPECT_TRUE(rM.action() == helics::action_message_def::action_t::cmd_protocol);
+        EXPECT_EQ(connectionMessage.name(), "core1");
+        EXPECT_TRUE(connectionMessage.action() ==
+                    helics::action_message_def::action_t::cmd_protocol);
 
-        EXPECT_EQ(rM2.name(), "core1");
-        EXPECT_TRUE(rM2.action() == helics::action_message_def::action_t::cmd_reg_broker);
+        EXPECT_EQ(registrationMessage.name(), "core1");
+        EXPECT_TRUE(registrationMessage.action() ==
+                    helics::action_message_def::action_t::cmd_reg_broker);
     }
     core->disconnect();
     server->close();
