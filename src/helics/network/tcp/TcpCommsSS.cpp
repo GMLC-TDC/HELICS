@@ -114,18 +114,23 @@ size_t TcpCommsSS::dataReceive(TcpConnection* connection, const char* data, size
 {
     size_t used_total = 0;
     while (used_total < bytes_received) {
-        ActionMessage m;
-        auto used = m.depacketize(reinterpret_cast<const std::byte*>(data) + used_total,
-                                  bytes_received - used_total);
+        ActionMessage message;
+        auto used = message.depacketize(reinterpret_cast<const std::byte*>(data) + used_total,
+                                        bytes_received - used_total);
         if (used == 0) {
             break;
         }
-        if (isProtocolCommand(m)) {
-            m.setExtraData(connection->getIdentifier());
-            txQueue.emplace(control_route, std::move(m));
+        if (isProtocolCommand(message)) {
+            message.setExtraData(connection->getIdentifier());
+            if (message.messageID == CONNECTION_INFORMATION) {
+                // Record the socket before processing any priority route requests for it.
+                txQueue.emplacePriority(control_route, std::move(message));
+            } else {
+                txQueue.emplace(control_route, std::move(message));
+            }
         } else {
             if (ActionCallback) {
-                ActionCallback(std::move(m));
+                ActionCallback(std::move(message));
             }
         }
         used_total += used;
@@ -152,20 +157,20 @@ void TcpCommsSS::queue_tx_function()
     }
     gmlc::networking::TcpServer::pointer server;
     auto ioctx = gmlc::networking::AsioContextManager::getContextPointer();
-    auto sf = encrypted ? gmlc::networking::SocketFactory(encryption_config) :
-                          gmlc::networking::SocketFactory();
+    auto socketFactory = encrypted ? gmlc::networking::SocketFactory(encryption_config) :
+                                     gmlc::networking::SocketFactory();
     auto contextLoop = ioctx->startContextLoop();
     auto dataCall =
         [this](const TcpConnection::pointer& connection, const char* data, size_t datasize) {
             return dataReceive(connection.get(), data, datasize);
         };
-    CommsInterface* ci = this;
-    auto errorCall = [ci](const TcpConnection::pointer& connection, const std::error_code& error) {
-        return commErrorHandler(ci, connection.get(), error);
+    auto errorCall = [this](const TcpConnection::pointer& connection,
+                            const std::error_code& error) {
+        return commErrorHandler(this, connection.get(), error);
     };
 
     if (serverMode) {
-        server = gmlc::networking::TcpServer::create(sf,
+        server = gmlc::networking::TcpServer::create(socketFactory,
                                                      ioctx->getBaseContext(),
                                                      localTargetAddress,
                                                      static_cast<uint16_t>(PortNumber.load()),
@@ -199,8 +204,9 @@ void TcpCommsSS::queue_tx_function()
     if (outgoingConnectionsAllowed) {
         for (const auto& conn : connections) {
             try {
-                auto new_connect =
-                    gmlc::networking::establishConnection(sf, ioctx->getBaseContext(), conn);
+                auto new_connect = gmlc::networking::establishConnection(socketFactory,
+                                                                         ioctx->getBaseContext(),
+                                                                         conn);
 
                 if (new_connect) {
                     new_connect->setDataCall(dataCall);
@@ -218,8 +224,6 @@ void TcpCommsSS::queue_tx_function()
         }
     }
     setRxStatus(ConnectionStatus::CONNECTED);
-    std::vector<char> buffer;
-
     TcpConnection::pointer brokerConnection;
 
     std::map<route_id, TcpConnection::pointer> routes;  // for all the other possible routes
@@ -232,7 +236,7 @@ void TcpCommsSS::queue_tx_function()
         }
         if (outgoingConnectionsAllowed) {
             try {
-                brokerConnection = gmlc::networking::establishConnection(sf,
+                brokerConnection = gmlc::networking::establishConnection(socketFactory,
                                                                          ioctx->getBaseContext(),
                                                                          brokerTargetAddress,
                                                                          std::to_string(brokerPort),
@@ -270,179 +274,107 @@ void TcpCommsSS::queue_tx_function()
     setTxStatus(ConnectionStatus::CONNECTED);
 
     bool haltLoop{false};
-    //  std::vector<ActionMessage> txlist;
     while (!haltLoop) {
         route_id rid;
         ActionMessage cmd;
 
         std::tie(rid, cmd) = txQueue.pop();
-        bool processed = false;
-        if (isProtocolCommand(cmd)) {
-            if (rid == control_route) {
-                processed = true;
-                switch (cmd.messageID) {
-                    case CONNECTION_INFORMATION:
-                        if (server) {
-                            auto conn = server->findSocket(cmd.getExtraData());
-                            if (conn) {
-                                if (!brokerConnection) {  // check if the connection matches the
-                                                          // broker
-                                    if ((cmd.payload.to_string() == brokerName) ||
-                                        (cmd.payload.to_string() ==
-                                         gmlc::networking::makePortAddress(brokerTargetAddress,
-                                                                           brokerPort))) {
-                                        brokerConnection = std::move(conn);
-                                        break;
-                                    }
-                                }
-                                if (conn) {
-                                    made_connections.emplace_back(cmd.payload.to_string(),
-                                                                  std::move(conn));
-                                }
-                            } else {
-                                logWarning("(tcpss) unable to locate socket");
-                            }
-                        }
+        if (isProtocolCommand(cmd) && rid == control_route) {
+            switch (cmd.messageID) {
+                case CONNECTION_INFORMATION: {
+                    if (!server) {
                         break;
-                    case NEW_ROUTE: {
-                        bool established = false;
+                    }
+                    auto conn = server->findSocket(cmd.getExtraData());
+                    if (!conn) {
+                        logWarning("(tcpss) unable to locate socket");
+                        break;
+                    }
+                    if (!brokerConnection &&
+                        ((cmd.payload.to_string() == brokerName) ||
+                         (cmd.payload.to_string() ==
+                          gmlc::networking::makePortAddress(brokerTargetAddress, brokerPort)))) {
+                        brokerConnection = std::move(conn);
+                        break;
+                    }
+                    made_connections.emplace_back(cmd.payload.to_string(), std::move(conn));
+                } break;
+                case NEW_ROUTE: {
+                    bool established = false;
 
-                        for (auto& mc : made_connections) {
-                            if ((mc.second) && (cmd.payload.to_string() == mc.first)) {
-                                routes.emplace(route_id{cmd.getExtraData()}, std::move(mc.second));
-                                established = true;
-                                established_routes[mc.first] = route_id{cmd.getExtraData()};
-                            }
+                    for (auto& connection : made_connections) {
+                        if (connection.second && cmd.payload.to_string() == connection.first) {
+                            routes.emplace(route_id{cmd.getExtraData()},
+                                           std::move(connection.second));
+                            established = true;
+                            established_routes[connection.first] = route_id{cmd.getExtraData()};
                         }
-                        if (!established) {
-                            auto efind =
-                                established_routes.find(std::string(cmd.payload.to_string()));
-                            if (efind != established_routes.end()) {
-                                established = true;
-                                if (efind->second == parent_route_id) {
-                                    routes.emplace(route_id{cmd.getExtraData()}, brokerConnection);
-                                } else {
-                                    routes.emplace(route_id{cmd.getExtraData()},
-                                                   routes[efind->second]);
-                                }
-                            }
+                    }
+                    if (established) {
+                        break;
+                    }
+                    auto efind = established_routes.find(std::string(cmd.payload.to_string()));
+                    if (efind != established_routes.end()) {
+                        if (efind->second == parent_route_id) {
+                            routes.emplace(route_id{cmd.getExtraData()}, brokerConnection);
+                        } else {
+                            routes.emplace(route_id{cmd.getExtraData()}, routes[efind->second]);
                         }
-
-                        if (!established) {
-                            if (outgoingConnectionsAllowed) {
-                                try {
-                                    auto new_connect = gmlc::networking::establishConnection(
-                                        sf,
-                                        ioctx->getBaseContext(),
-                                        std::string(cmd.payload.to_string()));
-                                    if (new_connect) {
-                                        new_connect->setDataCall(dataCall);
-                                        new_connect->setErrorCall(errorCall);
-                                        new_connect->send(cstring);
-                                        new_connect->startReceive();
-                                        routes.emplace(route_id{cmd.getExtraData()},
-                                                       std::move(new_connect));
-                                        established_routes[std::string(cmd.payload.to_string())] =
-                                            route_id{cmd.getExtraData()};
-                                    }
-                                }
-                                catch (const std::exception& e) {
-                                    logWarning(std::string("unable to establish connection with ") +
-                                               std::string(cmd.payload.to_string()) +
-                                               "::" + e.what());
-                                }
-                            } else {
-                                logWarning(std::string("outgoing connections not allowed ") +
-                                           std::string(cmd.payload.to_string()));
-                            }
+                        break;
+                    }
+                    if (!outgoingConnectionsAllowed) {
+                        logWarning(std::string("outgoing connections not allowed ") +
+                                   std::string(cmd.payload.to_string()));
+                        break;
+                    }
+                    try {
+                        auto new_connect =
+                            gmlc::networking::establishConnection(socketFactory,
+                                                                  ioctx->getBaseContext(),
+                                                                  std::string(
+                                                                      cmd.payload.to_string()));
+                        if (new_connect) {
+                            new_connect->setDataCall(dataCall);
+                            new_connect->setErrorCall(errorCall);
+                            new_connect->send(cstring);
+                            new_connect->startReceive();
+                            routes.emplace(route_id{cmd.getExtraData()}, std::move(new_connect));
+                            established_routes[std::string(cmd.payload.to_string())] =
+                                route_id{cmd.getExtraData()};
                         }
-                    } break;
-                    case REMOVE_ROUTE:
-                        routes.erase(route_id{cmd.getExtraData()});
-                        processed = true;
-                        break;
-                    case CLOSE_RECEIVER:
-                        setRxStatus(ConnectionStatus::TERMINATED);
-                        break;
-                    case DISCONNECT:
-                        haltLoop = true;
-                        continue;
-                    default:
-                        logWarning("unrecognized control command");
-                        break;
-                }
+                    }
+                    catch (const std::exception& e) {
+                        logWarning(std::string("unable to establish connection with ") +
+                                   std::string(cmd.payload.to_string()) + "::" + e.what());
+                    }
+                } break;
+                case REMOVE_ROUTE:
+                    routes.erase(route_id{cmd.getExtraData()});
+                    break;
+                case CLOSE_RECEIVER:
+                    setRxStatus(ConnectionStatus::TERMINATED);
+                    break;
+                case DISCONNECT:
+                    haltLoop = true;
+                    break;
+                default:
+                    logWarning("unrecognized control command");
+                    break;
             }
-        }
-        if (processed) {
             continue;
         }
+        sendMessage(rid, cmd, routes, brokerConnection);
+    }
 
-        if (rid == parent_route_id) {
-            if ((hasBroker) && (brokerConnection)) {
-                try {
-                    brokerConnection->send(cmd.packetize());
-                }
-                catch (const std::system_error& se) {
-                    if (se.code() != asio::error::connection_aborted) {
-                        if (!isDisconnectCommand(cmd)) {
-                            logError(std::string("broker send 0 ") +
-                                     actionMessageType(cmd.action()) + ':' + se.what());
-                        }
-                    }
-                }
-            } else {
-                logWarning(
-                    std::string("(tcpss) no route to broker for message, message dropped :") +
-                    actionMessageType(cmd.action()));
-            }
-        } else {
-            //  txlist.push_back(cmd);
-            auto rt_find = routes.find(rid);
-            if (rt_find != routes.end()) {
-                try {
-                    rt_find->second->send(cmd.packetize());
-                }
-                catch (const std::system_error& se) {
-                    if (se.code() != asio::error::connection_aborted) {
-                        if (!isDisconnectCommand(cmd)) {
-                            logError(std::string("rt send ") + std::to_string(rid.baseValue()) +
-                                     "::" + se.what());
-                        }
-                    }
-                }
-            } else {
-                if (hasBroker) {
-                    try {
-                        brokerConnection->send(cmd.packetize());
-                    }
-                    catch (const std::system_error& se) {
-                        if (se.code() != asio::error::connection_aborted) {
-                            if (!isDisconnectCommand(cmd)) {
-                                logError(std::string("broker send ") +
-                                         std::to_string(rid.baseValue()) + " ::" + se.what());
-                            }
-                        }
-                    }
-                } else {
-                    if (!isDisconnectCommand(cmd)) {
-                        logWarning(
-                            std::string("(tcpss) unknown message destination message dropped ") +
-                            prettyPrintString(cmd));
-                    }
-                }
-            }
-        }
-    }  // while (!haltLoop)
-
-    for (auto& rt : made_connections) {
-        if (rt.second) {
-            rt.second->close();
+    for (auto& connection : made_connections) {
+        if (connection.second) {
+            connection.second->close();
         }
     }
     made_connections.clear();
-    for (auto& rt : routes) {
-        if (rt.second) {
-            rt.second->close();
+    for (auto& route : routes) {
+        if (route.second) {
+            route.second->close();
         }
     }
     if (brokerConnection) {
@@ -458,6 +390,59 @@ void TcpCommsSS::queue_tx_function()
     }
     if (getRxStatus() == ConnectionStatus::CONNECTED) {
         setRxStatus(ConnectionStatus::TERMINATED);
+    }
+}
+
+void TcpCommsSS::sendMessage(route_id rid,
+                             const ActionMessage& cmd,
+                             const std::map<route_id, TcpConnection::pointer>& routes,
+                             const TcpConnection::pointer& brokerConnection)
+{
+    if (rid == parent_route_id) {
+        if (hasBroker && brokerConnection) {
+            try {
+                brokerConnection->send(cmd.packetize());
+            }
+            catch (const std::system_error& se) {
+                if (se.code() != asio::error::connection_aborted && !isDisconnectCommand(cmd)) {
+                    logError(std::string("broker send 0 ") + actionMessageType(cmd.action()) + ':' +
+                             se.what());
+                }
+            }
+        } else {
+            logWarning(std::string("(tcpss) no route to broker for message, message dropped :") +
+                       actionMessageType(cmd.action()));
+        }
+        return;
+    }
+
+    auto rt_find = routes.find(rid);
+    if (rt_find != routes.end()) {
+        try {
+            rt_find->second->send(cmd.packetize());
+        }
+        catch (const std::system_error& se) {
+            if (se.code() != asio::error::connection_aborted && !isDisconnectCommand(cmd)) {
+                logError(std::string("rt send ") + std::to_string(rid.baseValue()) +
+                         "::" + se.what());
+            }
+        }
+        return;
+    }
+
+    if (hasBroker) {
+        try {
+            brokerConnection->send(cmd.packetize());
+        }
+        catch (const std::system_error& se) {
+            if (se.code() != asio::error::connection_aborted && !isDisconnectCommand(cmd)) {
+                logError(std::string("broker send ") + std::to_string(rid.baseValue()) +
+                         " ::" + se.what());
+            }
+        }
+    } else if (!isDisconnectCommand(cmd)) {
+        logWarning(std::string("(tcpss) unknown message destination message dropped ") +
+                   prettyPrintString(cmd));
     }
 }
 

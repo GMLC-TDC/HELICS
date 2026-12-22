@@ -25,6 +25,7 @@ Everything within a major version number should be code compatible (with the exc
 
 ### Fixed
 
+- Fixed an intermittent TCPSS core registration timeout caused by route creation overtaking the incoming socket's connection information.
 - Fixed a build-order error when compiling against the C++ shared library with Ninja.
 - Migrated MSYS2 CI and installation instructions to UCRT64 after the legacy MINGW64 packages began to disappear. CI checks both MinGW Makefiles with bundled ZeroMQ and MSYS Makefiles with packaged ZeroMQ.
 - Fixed bundled ZeroMQ builds with modern MinGW toolchains by defaulting to the Windows epoll implementation required for IPC support.
