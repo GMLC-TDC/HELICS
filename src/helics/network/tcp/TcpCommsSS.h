@@ -9,6 +9,8 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "../NetworkCommsInterface.hpp"
 
 #include <atomic>
+#include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -47,6 +49,12 @@ namespace tcp {
         virtual int getDefaultBrokerPort() const override;
         virtual void queue_rx_function() override;  //!< the functional loop for the receive queue
         virtual void queue_tx_function() override;  //!< the loop for transmitting data
+
+        void sendMessage(
+            route_id rid,
+            const ActionMessage& cmd,
+            const std::map<route_id, std::shared_ptr<gmlc::networking::TcpConnection>>& routes,
+            const std::shared_ptr<gmlc::networking::TcpConnection>& brokerConnection);
 
         /** process an incoming message
     return code for required action 0=NONE, -1 TERMINATE*/
