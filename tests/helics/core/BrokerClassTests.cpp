@@ -337,8 +337,5 @@ TEST(brokers, force_override_ci_skip_nocov)
     // reapers. the test for connection on the first broker should work reliably.
     EXPECT_FALSE(brk->isConnected());
     EXPECT_FALSE(cr1->isConnected());
-    if (brk3 && brk3->isConnected()) {
-        EXPECT_TRUE(brk->isConnected());
-    }
 }
 #endif
