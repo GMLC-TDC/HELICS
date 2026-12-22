@@ -474,6 +474,8 @@ TEST_F(dynFed, reentrant_fed_publication_on_demand)
     vFed1->enterExecutingModeAsync();
     vFed2->enterInitializingModeIterative();
     EXPECT_EQ(vFed2->query("root", query), wanted);
+    auto malformed = vFed2->query("root", "unknown_publicationsglobal_time");
+    EXPECT_NE(malformed.find("unrecognized broker query"), std::string::npos) << malformed;
     auto& pub2 = vFed2->registerPublication<double>("pub2");
     vFed2->enterExecutingMode();
     vFed1->enterExecutingModeComplete();

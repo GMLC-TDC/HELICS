@@ -4641,6 +4641,7 @@ std::string CoreBroker::generateQueryAnswer(std::string_view request, bool force
         if (request.front() == '/') {
             return generateUnknownPublications(request.substr(1));
         }
+        return generateJsonErrorResponse(JsonErrorCodes::BAD_REQUEST, "unrecognized broker query");
     }
     const auto& mapIndex = coreBrokerMapIndex();
     auto mapping = mapIndex.find(request);
