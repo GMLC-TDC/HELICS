@@ -81,6 +81,7 @@ namespace {
                                                                 "global_flush",
                                                                 "current_state",
                                                                 "unconnected_interfaces",
+                                                                "unknown_publications",
                                                                 "logs"};
         return *querySet;
     }
@@ -4631,6 +4632,17 @@ std::string CoreBroker::generateQueryAnswer(std::string_view request, bool force
     if (request.starts_with("rename:")) {
         return generateRename(request.substr(7));
     }
+    constexpr std::string_view unknownPublicationsQuery{"unknown_publications"};
+    if (request.starts_with(unknownPublicationsQuery)) {
+        request.remove_prefix(unknownPublicationsQuery.size());
+        if (request.empty()) {
+            return generateUnknownPublications({});
+        }
+        if (request.front() == '/') {
+            return generateUnknownPublications(request.substr(1));
+        }
+        return generateJsonErrorResponse(JsonErrorCodes::BAD_REQUEST, "unrecognized broker query");
+    }
     const auto& mapIndex = coreBrokerMapIndex();
     auto mapping = mapIndex.find(request);
     if (mapping != mapIndex.end()) {
@@ -4941,8 +4953,43 @@ void CoreBroker::initializeMapBuilder(std::string_view request,
                 };
                 unknownHandles.processUnknownLinks(unknownLinkProcessor);
             }
+            unknownHandles.processReconnectablePublications(
+                {}, [this, &base](const std::string& name, UnknownHandleManager::TargetInfo input) {
+                    if (waitsForRejoin(name, input) &&
+                        unknownHandles.checkForPublications(name).empty() &&
+                        unknownHandles.checkForLinks(name).empty()) {
+                        base["unknown_publications"].push_back(name);
+                    }
+                });
             break;
     }
+}
+
+bool CoreBroker::waitsForRejoin(const std::string& name,
+                                UnknownHandleManager::TargetInfo input) const
+{
+    if (handles.getInterfaceHandle(name, InterfaceType::PUBLICATION) != nullptr) {
+        return false;
+    }
+    auto fed = mFederates.find(input.first.fed_id);
+    return fed != mFederates.end() && fed->state < ConnectionState::ERROR_STATE;
+}
+
+std::string CoreBroker::generateUnknownPublications(std::string_view prefix) const
+{
+    std::vector<std::string> names;
+    unknownHandles.processUnknownPublications(prefix, [&names](const std::string& name) {
+        names.push_back(name);
+    });
+    unknownHandles.processReconnectablePublications(
+        prefix, [this, &names](const std::string& name, UnknownHandleManager::TargetInfo input) {
+            if (waitsForRejoin(name, input)) {
+                names.push_back(name);
+            }
+        });
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return generateStringVector(names, [](const std::string& name) { return name; });
 }
 
 void CoreBroker::processLocalQuery(const ActionMessage& message)

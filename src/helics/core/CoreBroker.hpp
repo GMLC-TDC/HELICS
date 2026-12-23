@@ -433,6 +433,10 @@ class CoreBroker: public Broker, public BrokerBase {
     std::string generateQueryAnswer(std::string_view request, bool force_ordering);
     /** run queries that are not dependent on the main loop to be running*/
     std::string quickBrokerQueries(std::string_view request) const;
+    /** check if a connected input waits for a reconnectable publication whose federate has left*/
+    bool waitsForRejoin(const std::string& name, UnknownHandleManager::TargetInfo input) const;
+    /** list the publication names starting with prefix that inputs or links are waiting for*/
+    std::string generateUnknownPublications(std::string_view prefix) const;
     /** process a command instruction message*/
     void processCommandInstruction(ActionMessage& message);
     /** process a command instruction targeted at this broker*/
