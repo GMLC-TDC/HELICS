@@ -108,6 +108,8 @@ class DependencyInfo: public TimeData {
     bool nonGranting{false};  //!< indicator that the dependency is a non granting time coordinator
     bool triggered{false};  //!< indicator that the dependency has been triggered in some way
     bool updateRequested{false};  //!< indicator that an update request is in process
+    bool requestSkipped{false};  //!< indicator that it was ahead of the last request and skipped it
+    std::int32_t sentSequenceCounter{0};  //!< the sequence counter last sent to this dependency
     // Time forwardEvent{Time::maxVal()};  //!< a predicted event
     /** default constructor*/
     DependencyInfo() = default;
@@ -231,7 +233,8 @@ TimeData generateMinTimeUpstream(const TimeDependencies& dependencies,
                                  bool restricted,
                                  GlobalFederateId self,
                                  GlobalFederateId ignore,
-                                 std::int32_t responseCode);
+                                 std::int32_t responseCode,
+                                 Time sentNext = Time::maxVal());
 
 TimeData generateMinTimeDownstream(const TimeDependencies& dependencies,
                                    bool restricted,

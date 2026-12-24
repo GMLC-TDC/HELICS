@@ -30,12 +30,13 @@ class ForwardingTimeCoordinator: public BaseTimeCoordinator {
     DependencyInfo upstream;
     DependencyInfo downstream;
     GlobalFederateId interruptedReplyFed;
-    static constexpr std::int32_t mSequenceIncrement{100};
 
   protected:
     bool iterating{false};  //!< flag indicating that the min dependency is iterating
     bool ignoreMinFed{false};  //!< flag indicating that minFed Controls should not be used
-    std::int32_t sequenceModifier{0};
+    /// the counter sent to the children. It also changes when the counter of the parent does, so
+    /// that they answer again before we answer the parent with their minDe
+    std::int32_t childSequenceCounter{0};
 
   public:
     ForwardingTimeCoordinator() = default;
@@ -46,11 +47,21 @@ class ForwardingTimeCoordinator: public BaseTimeCoordinator {
     virtual bool updateTimeFactors() override;
 
   private:
-    void transmitTimingMessagesUpstream(ActionMessage& msg) const;
+    void transmitTimingMessagesUpstream(ActionMessage& msg);
     void transmitTimingMessagesDownstream(ActionMessage& msg,
-                                          GlobalFederateId skipFed = GlobalFederateId{}) const;
+                                          GlobalFederateId skipFed = GlobalFederateId{});
     /** send the current time state to a dependent that joined after the start*/
-    void sendCurrentTime(GlobalFederateId fedID, std::int32_t responseCode) const;
+    void sendCurrentTime(GlobalFederateId fedID, std::int32_t responseCode);
+    /** generate a time request that carries the counter for the children*/
+    ActionMessage generateChildRequest(const TimeData& dep,
+                                       GlobalFederateId fed,
+                                       std::int32_t responseCode) const;
+    /** send a delayed-timing dependency the time of the others, without its own*/
+    void sendDelayedRequest(GlobalFederateId minFed);
+    /** check if the older echo of a dependency lowers a result*/
+    bool needsCounter(const DependencyInfo& dep, Time childMinDe) const;
+    /** send the current request to each dependency that needs it or its counter*/
+    void sendMissingRequests();
 
   public:
     virtual TimeProcessingResult processTimeMessage(const ActionMessage& cmd) override;

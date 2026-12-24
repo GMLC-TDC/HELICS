@@ -13,9 +13,13 @@ SPDX-License-Identifier: BSD-3-Clause
 #include "../application_api/testFixtures.hpp"
 #include "helics/helics.hpp"
 
+#include <chrono>
+#include <cstdint>
 #include <future>
+#include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 struct timing2: public FederateTestFixture, public ::testing::Test {};
 /** just a check that in the simple case we do actually get the time back we requested*/
@@ -1025,4 +1029,113 @@ TEST_F(timing2, global_disconnect_with_connections)
     EXPECT_TRUE(vFed2->isAsyncOperationCompleted());
     vFed1->finalizeComplete();
     vFed2->finalizeComplete();
+}
+
+enum class ReceiverLayout : std::uint8_t { ONE_CORE, OWN_CORES, OWN_SUBBROKERS };
+
+// A sender and a monitor on the root broker and two receivers behind one subbroker. The sender
+// steps 1, 4, 7, ... and at each step sends every receiver a message for the next time and then one
+// for now. The receivers ask for a time past the last message, so each message must interrupt them
+// at its own time, and they send each one on to the monitor, which steps through every time.
+static void subbrokerMessageTiming(const std::string& tag, ReceiverLayout layout)
+{
+    constexpr int rounds{40};
+    auto broker = helics::BrokerFactory::create(helics::CoreType::TEST, "-f 4 --name=" + tag);
+    std::vector<std::shared_ptr<helics::Broker>> subbrokers;
+    auto addSubbroker = [&subbrokers, &tag](const std::string& receiver,
+                                            const std::string& parent) {
+        const auto name = tag + "_sub_" + receiver;
+        subbrokers.push_back(
+            helics::BrokerFactory::create(helics::CoreType::TEST,
+                                          "--name=" + name + " --broker=" + parent));
+        return name;
+    };
+    const auto subbroker = addSubbroker("all", tag);
+    std::vector<std::unique_ptr<helics::MessageFederate>> feds;
+    auto addFederate =
+        [&feds, &tag](const std::string& name, const std::string& core, const std::string& parent) {
+            helics::FederateInfo fedInfo(helics::CoreType::TEST);
+            fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+            fedInfo.coreName = tag + "_" + core;
+            fedInfo.coreInitString = "--broker=" + parent;
+            feds.push_back(std::make_unique<helics::MessageFederate>(name, fedInfo));
+        };
+    addFederate("sender", "sender", tag);
+    addFederate("monitor", "monitor", tag);
+    for (const std::string rec : {"rec1", "rec2"}) {
+        addFederate(rec,
+                    (layout == ReceiverLayout::ONE_CORE) ? "rec" : rec,
+                    (layout == ReceiverLayout::OWN_SUBBROKERS) ? addSubbroker(rec, subbroker) :
+                                                                 subbroker);
+    }
+    // register at the same moment, the subbrokers must link up in any order
+    std::vector<std::future<void>> runs;
+    runs.reserve(feds.size());
+    for (auto& fed : feds) {
+        runs.push_back(std::async(std::launch::async, [&fed]() {
+            fed->registerEndpoint("ept");
+            fed->enterExecutingMode();
+        }));
+    }
+    for (auto& run : runs) {
+        run.get();
+    }
+    runs.clear();
+
+    const helics::Time last{(3.0 * rounds) + 5.0};
+    runs.push_back(std::async(std::launch::async, [&sender = *feds[0]]() {
+        // the receivers are waiting by then and must not be granted before the sender moves
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        auto& ept = sender.getEndpoint("ept");
+        for (int round = 0; round < rounds; ++round) {
+            const helics::Time step{1.0 + (3.0 * round)};
+            EXPECT_EQ(sender.requestTime(step), step);
+            for (const auto* dest : {"rec1/ept", "rec2/ept"}) {
+                ept.sendToAt("next", dest, step + 1.0);
+                ept.sendTo("now", dest);
+            }
+        }
+        sender.finalize();
+    }));
+    runs.push_back(std::async(std::launch::async, [&monitor = *feds[1], last]() {
+        int received{0};
+        while (monitor.getCurrentTime() < last) {
+            const auto previous = monitor.getCurrentTime();
+            monitor.requestTime(previous + 1.0);
+            while (monitor.hasMessage()) {
+                EXPECT_GE(monitor.getMessage()->time, previous) << "monitor granted too early";
+                ++received;
+            }
+        }
+        EXPECT_EQ(received, 4 * rounds);
+        monitor.finalize();
+    }));
+    for (auto* rec : {feds[2].get(), feds[3].get()}) {
+        runs.push_back(std::async(std::launch::async, [rec, last]() {
+            int received{0};
+            while (rec->requestTime(last) < last) {
+                while (rec->hasMessage()) {
+                    EXPECT_EQ(rec->getMessage()->time, rec->getCurrentTime()) << rec->getName();
+                    rec->getEndpoint("ept").sendTo("on", "monitor/ept");
+                    ++received;
+                }
+            }
+            EXPECT_EQ(received, 2 * rounds) << rec->getName();
+            rec->finalize();
+        }));
+    }
+    // release the federates with an error if they stop getting time grants
+    if (runs.front().wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+        ADD_FAILURE() << "no time grant, sender at " << feds[0]->getCurrentTime();
+        feds[0]->getCorePointer()->globalError(feds[0]->getID(), -1, "no time grant");
+    }
+    for (auto& run : runs) {
+        EXPECT_NO_THROW(run.get());
+    }
+    broker->waitForDisconnect(std::chrono::milliseconds(500));
+}
+
+TEST(subbroker_timing, messages_to_shared_core)
+{
+    subbrokerMessageTiming("subbroker_shared", ReceiverLayout::ONE_CORE);
 }

@@ -730,7 +730,8 @@ std::pair<int, std::string> TimeDependencies::checkForIssues(bool waiting) const
 static void generateMinTimeImplementation(TimeData& mTime,
                                           const DependencyInfo& dep,
                                           GlobalFederateId ignore,
-                                          std::int32_t sequenceCode)
+                                          std::int32_t sequenceCode,
+                                          Time sentNext = Time::maxVal())
 {
     if (dep.mTimeState < TimeState::time_granted) {
         if (dep.fedID == ignore) {
@@ -785,6 +786,13 @@ static void generateMinTimeImplementation(TimeData& mTime,
         return;
     }
 
+    // A core or broker raises its next time to its minDe. If its answer is old a message on its way
+    // to it can be earlier than that, but not earlier than the time last sent to it.
+    const bool oldAnswer = dep.fedID.isBroker() && dep.dependent && dep.timingVersion != 0 &&
+        dep.mTimeState > TimeState::time_granted && sequenceCode != 0 &&
+        dep.responseSequenceCounter != sequenceCode;
+    const Time next = oldAnswer ? std::min(dep.next, sentNext) : dep.next;
+
     if (dep.connection != ConnectionType::SELF &&
         (sequenceCode == 0 || dep.responseSequenceCounter == sequenceCode ||
          dep.timingVersion == 0 || !dep.dependent)) {
@@ -802,19 +810,19 @@ static void generateMinTimeImplementation(TimeData& mTime,
             mTime.minDe = dep.minDe;
         }
     } else {
-        if (dep.next < mTime.minDe) {
-            mTime.minDe = dep.next;
+        if (next < mTime.minDe) {
+            mTime.minDe = next;
         }
     }
-    if (dep.next < mTime.next) {
-        mTime.next = dep.next;
+    if (next < mTime.next) {
+        mTime.next = next;
         mTime.mTimeState = dep.mTimeState;
         if (dep.responseSequenceCounter == sequenceCode && dep.dependent) {
             mTime.interrupted = dep.interrupted;
         } else {
             mTime.interrupted = false;
         }
-    } else if (dep.next == mTime.next) {
+    } else if (next == mTime.next) {
         const auto iterativeRequest = [](TimeState state) {
             return state == TimeState::time_requested_iterative ||
                 state == TimeState::time_requested_require_iteration;
@@ -898,7 +906,8 @@ TimeData generateMinTimeUpstream(const TimeDependencies& dependencies,
                                  bool restricted,
                                  GlobalFederateId self,
                                  GlobalFederateId ignore,
-                                 std::int32_t responseCode)
+                                 std::int32_t responseCode,
+                                 Time sentNext)
 {
     TimeData mTime(Time::maxVal(), TimeState::error);
     std::int32_t iterationCount{0};
@@ -913,7 +922,7 @@ TimeData generateMinTimeUpstream(const TimeDependencies& dependencies,
             continue;
         }
         iterationCount += dep.sequenceCounter;
-        generateMinTimeImplementation(mTime, dep, ignore, responseCode);
+        generateMinTimeImplementation(mTime, dep, ignore, responseCode, sentNext);
     }
     if (mTime.Te < mTime.minDe) {
         mTime.minDe = mTime.Te;
