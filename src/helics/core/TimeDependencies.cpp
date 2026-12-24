@@ -108,6 +108,7 @@ static TimeProcessingResult processMessage(const ActionMessage& cmd, DependencyI
             // END remove block
 
             dep.triggered = checkActionFlag(cmd, destination_target);
+            dep.grantResponse = 0;
             dep.sequenceCounter = cmd.counter;
             dep.responseSequenceCounter = (dep.connection != ConnectionType::SELF) ?
                 cmd.getExtraDestData() :
@@ -128,6 +129,8 @@ static TimeProcessingResult processMessage(const ActionMessage& cmd, DependencyI
             dep.timeoutCount = 0;
             dep.interrupted = false;
             dep.sequenceCounter = cmd.counter;
+            dep.grantResponse =
+                checkActionFlag(cmd, iteration_requested_flag) ? cmd.getExtraDestData() : 0;
             dep.hasData = false;
             break;
         case CMD_DISCONNECT:
@@ -531,7 +534,8 @@ bool TimeDependencies::checkIfReadyForExecEntry(bool iterating, bool waiting) co
 
 static bool iteratingTimeGrantCheck(const DependencyInfo& dep,
                                     Time desiredGrantTime,
-                                    GrantDelayMode delayMode)
+                                    GrantDelayMode delayMode,
+                                    std::int32_t sequenceCounter)
 {
     if (!dep.dependency || dep.next >= cTerminationTime) {
         return true;
@@ -542,7 +546,9 @@ static bool iteratingTimeGrantCheck(const DependencyInfo& dep,
     if (dep.next < desiredGrantTime) {
         return false;
     }
-    if ((dep.next == desiredGrantTime) && (dep.mTimeState == TimeState::time_granted)) {
+    // a dependency that was granted an iteration on our current request does not hold back ours
+    if ((dep.next == desiredGrantTime) && (dep.mTimeState == TimeState::time_granted) &&
+        (sequenceCounter == 0 || dep.grantResponse != sequenceCounter)) {
         return false;
     }
     if (delayMode == GrantDelayMode::WAITING) {
@@ -558,13 +564,17 @@ static bool iteratingTimeGrantCheck(const DependencyInfo& dep,
 
 bool TimeDependencies::checkIfReadyForTimeGrant(bool iterating,
                                                 Time desiredGrantTime,
-                                                GrantDelayMode delayMode) const
+                                                GrantDelayMode delayMode,
+                                                std::int32_t sequenceCounter) const
 {
     if (iterating) {
         return std::all_of(dependencies.begin(),
                            dependencies.end(),
-                           [desiredGrantTime, delayMode](const auto& dep) {
-                               return iteratingTimeGrantCheck(dep, desiredGrantTime, delayMode);
+                           [desiredGrantTime, delayMode, sequenceCounter](const auto& dep) {
+                               return iteratingTimeGrantCheck(dep,
+                                                              desiredGrantTime,
+                                                              delayMode,
+                                                              sequenceCounter);
                            });
     }
     switch (delayMode) {

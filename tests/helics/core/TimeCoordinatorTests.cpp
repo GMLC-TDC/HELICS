@@ -6,6 +6,7 @@ SPDX-License-Identifier: BSD-3-Clause
 */
 #include "helics/core/ActionMessage.hpp"
 #include "helics/core/TimeCoordinator.hpp"
+#include "helics/core/flagOperations.hpp"
 #include "helics/helics_enums.h"
 
 #include "gtest/gtest.h"
@@ -268,6 +269,59 @@ TEST(timeCoord_tests, advertises_changed_self_bound)
 TEST(timeCoord_tests, wait_for_current_time_advertises_changed_self_bound)
 {
     checkAdvertisesChangedSelfBound(true);
+}
+
+// Two federates iterate at the same time and the other one is granted first. Its grant tells if it
+// had seen the current request. If it had, its next request can depend on this grant.
+static MessageProcessingResult iterationAfterPeerGrant(std::int32_t seenCounter)
+{
+    constexpr GlobalFederateId source(131072);
+    constexpr GlobalFederateId peer(131073);
+    constexpr GlobalFederateId broker(1);
+    TimeCoordinator coordinator([](const ActionMessage&) {});
+    coordinator.setSourceId(source);
+    coordinator.setProperty(HELICS_PROPERTY_TIME_DELTA, Time{1});
+    for (const auto& fed : {broker, peer}) {
+        coordinator.addDependency(fed);
+        coordinator.addDependent(fed);
+    }
+    coordinator.enteringExecMode(IterationRequest::NO_ITERATIONS);
+    for (const auto& fed : {broker, peer}) {
+        coordinator.processTimeMessage(ActionMessage(CMD_EXEC_REQUEST, fed, source));
+    }
+    EXPECT_EQ(coordinator.checkExecEntry(), MessageProcessingResult::NEXT_STEP);
+    for (const auto& fed : {broker, peer}) {
+        coordinator.processTimeMessage(ActionMessage(CMD_EXEC_GRANT, fed, source));
+    }
+
+    // the counter of this first request is 1
+    coordinator.timeRequest(1, IterationRequest::ITERATE_IF_NEEDED, Time::maxVal(), Time::maxVal());
+    coordinator.updateValueTime(timeZero, true);
+
+    ActionMessage request(CMD_TIME_REQUEST, peer, source);
+    setIterationFlags(request, IterationRequest::ITERATE_IF_NEEDED);
+    request.actionTime = timeZero;
+    request.Te = timeZero;
+    request.Tdemin = timeZero;
+    coordinator.processTimeMessage(request);
+    EXPECT_EQ(coordinator.checkTimeGrant(peer), MessageProcessingResult::CONTINUE_PROCESSING);
+
+    ActionMessage grant(CMD_TIME_GRANT, peer, source);
+    grant.actionTime = timeZero;
+    setActionFlag(grant, iteration_requested_flag);
+    grant.setExtraDestData(seenCounter);
+    coordinator.processTimeMessage(grant);
+    EXPECT_EQ(coordinator.checkTimeGrant(peer), MessageProcessingResult::CONTINUE_PROCESSING);
+
+    request.source_id = broker;
+    coordinator.processTimeMessage(request);
+    return coordinator.checkTimeGrant(broker);
+}
+
+TEST(timeCoord_tests, iteration_after_peer_grant)
+{
+    EXPECT_EQ(iterationAfterPeerGrant(1), MessageProcessingResult::ITERATING);
+    EXPECT_EQ(iterationAfterPeerGrant(0), MessageProcessingResult::CONTINUE_PROCESSING);
 }
 
 class TimeCoordinatorTester1: public ::testing::Test, helics::TimeCoordinator {

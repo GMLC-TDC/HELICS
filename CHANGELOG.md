@@ -72,6 +72,7 @@ Everything within a major version number should be code compatible (with the exc
 - Fixed two or more endpoint federates behind one subbroker being granted past the messages of endpoint federates elsewhere in the federation, because the subbroker never joined the time chain of its parent (#2922). A subbroker with only targeted endpoints below it no longer joins that chain, which kept the federation from entering executing mode.
 - Fixed the same stale event-time bound for federates without `wait_for_current_time_update`: a federate whose own time request came back after the last update from its broker could leave the broker with a minDe that was too low, and the federation waited for good.
 - Fixed federates that request `HELICS_TIME_MAXTIME` through a core or broker they share waiting for good at the end of the co-simulation. A request for the maximum time from every remaining dependency was taken for an error and not passed on.
+- Fixed federates that iterate at the same time waiting for each other for good. If one was granted its iteration before the other had the last update of its broker, the other waited for the next request of the first, which could depend on it. A subbroker also told the federates below it that the root was behind when it was one of them.
 
 ## [3.7.1][] - 2026-11-22
 
