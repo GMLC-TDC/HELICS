@@ -2541,8 +2541,10 @@ void CoreBroker::addEndpoint(ActionMessage& message)
     addLocalInfo(ept, message);
 
     if (!isRootc) {
-        transmit(parent_route_id, message);
-        if (!hasTimeDependency && !globalTime && !asyncTime) {
+        // join the time chain of the higher broker only if something below is in this one: a
+        // targeted endpoint is not, and checkDependencies() may have linked it past this broker
+        if (!globalTime && !asyncTime && !timeCoord->isDependency(higher_broker_id) &&
+            !timeCoord->getDependencies().empty()) {
             if (timeCoord->addDependency(higher_broker_id)) {
                 hasTimeDependency = true;
                 ActionMessage add(CMD_ADD_INTERDEPENDENCY,
@@ -2555,6 +2557,8 @@ void CoreBroker::addEndpoint(ActionMessage& message)
                 timeCoord->setAsParent(higher_broker_id);
             }
         }
+        // after the link, so the higher broker already has it when it checks for its own
+        transmit(parent_route_id, message);
     }
     // below the root this only rebuilds the reconnectable links this broker made
     findAndNotifyEndpointTargets(ept, ept.key);
@@ -5485,6 +5489,7 @@ void CoreBroker::checkDependencies()
                     timeCoord->removeDependency(depid);
                     timeCoord->removeDependent(depid);
                 }
+                hasTimeDependency = false;
             }
         }
     } else {

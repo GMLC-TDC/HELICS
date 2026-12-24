@@ -1139,3 +1139,70 @@ TEST(subbroker_timing, messages_to_shared_core)
 {
     subbrokerMessageTiming("subbroker_shared", ReceiverLayout::ONE_CORE);
 }
+
+TEST(subbroker_timing, messages_to_separate_cores)
+{
+    subbrokerMessageTiming("subbroker_separate", ReceiverLayout::OWN_CORES);
+}
+
+TEST(subbroker_timing, messages_to_separate_subbrokers)
+{
+    subbrokerMessageTiming("subbroker_levels", ReceiverLayout::OWN_SUBBROKERS);
+}
+
+// A targeted endpoint does not depend on every other endpoint, so its federate is not in the time
+// chain of its subbroker, and the root broker must not wait for a subbroker with nothing in it.
+TEST(subbroker_timing, targeted_endpoint)
+{
+    auto broker =
+        helics::BrokerFactory::create(helics::CoreType::TEST, "-f 3 --name=subbroker_targeted");
+    auto subbroker =
+        helics::BrokerFactory::create(helics::CoreType::TEST,
+                                      "--name=subbroker_targeted_sub --broker=subbroker_targeted");
+    helics::FederateInfo fedInfo(helics::CoreType::TEST);
+    fedInfo.setProperty(HELICS_PROPERTY_TIME_PERIOD, 1.0);
+    fedInfo.coreInitString = "--broker=subbroker_targeted";
+    fedInfo.coreName = "subbroker_targeted_core0";
+    helics::MessageFederate sender("sender", fedInfo);
+    sender.registerEndpoint("ept");
+    auto& src = sender.registerTargetedEndpoint("src");
+    fedInfo.coreName = "subbroker_targeted_core1";
+    helics::MessageFederate other("other", fedInfo);
+    other.registerEndpoint("ept");
+    fedInfo.coreInitString = "--broker=subbroker_targeted_sub";
+    fedInfo.coreName = "subbroker_targeted_core2";
+    helics::MessageFederate rec("rec", fedInfo);
+    rec.registerTargetedEndpoint("ept").addSourceTarget("sender/src");
+
+    sender.enterExecutingModeAsync();
+    other.enterExecutingModeAsync();
+    rec.enterExecutingModeAsync();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!sender.isAsyncOperationCompleted() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    // release the federates with an error if they do not enter executing mode
+    if (!sender.isAsyncOperationCompleted()) {
+        sender.getCorePointer()->globalError(sender.getID(), -1, "no grant for executing mode");
+    }
+    ASSERT_NO_THROW(sender.enterExecutingModeComplete());
+    other.enterExecutingModeComplete();
+    rec.enterExecutingModeComplete();
+
+    rec.requestTimeAsync(4.0);
+    other.requestTimeAsync(4.0);
+    EXPECT_EQ(sender.requestTime(1.0), 1.0);
+    src.send("message");
+    sender.requestTimeAsync(4.0);
+    EXPECT_EQ(rec.requestTimeComplete(), 1.0);
+    EXPECT_TRUE(rec.hasMessage());
+    EXPECT_EQ(rec.requestTime(4.0), 4.0);
+    EXPECT_EQ(other.requestTimeComplete(), 4.0);
+    EXPECT_EQ(sender.requestTimeComplete(), 4.0);
+
+    sender.finalize();
+    other.finalize();
+    rec.finalize();
+    subbroker->waitForDisconnect(std::chrono::milliseconds(500));
+    broker->waitForDisconnect(std::chrono::milliseconds(500));
+}
