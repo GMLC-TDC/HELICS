@@ -276,3 +276,46 @@ TEST(ftc_tests, timing_test2)
     ftc.addDependency(fed3);
     getFTCtoExecMode(ftc);
 }
+
+// A subbroker below the root: if the root waits for the subbroker, the children are told which of
+// them is behind and not that it is the root. A federate that iterates needs to know if it is the
+// one.
+TEST(ftc_tests, minimum_federate_below_subbroker)
+{
+    ForwardingTimeCoordinator ftc;
+    const GlobalFederateId subbroker(gGlobalBrokerIdShift);
+    const GlobalFederateId fed1(gGlobalFederateIdShift);
+    const GlobalFederateId fed2(gGlobalFederateIdShift + 1);
+    ftc.setSourceId(subbroker);
+    for (const auto& dep : {GlobalFederateId(gRootBrokerID), fed1, fed2}) {
+        ftc.addDependency(dep);
+        ftc.addDependent(dep);
+    }
+    ftc.setAsParent(gRootBrokerID);
+    ftc.setAsChild(fed1);
+    ftc.setAsChild(fed2);
+    getFTCtoExecMode(ftc);
+
+    GlobalFederateId minFed;
+    ftc.setMessageSender([&minFed, fed1](const ActionMessage& mess) {
+        if (mess.action() == CMD_TIME_REQUEST && mess.dest_id == fed1) {
+            minFed = GlobalFederateId(mess.getExtraData());
+        }
+    });
+    auto request = [&ftc, subbroker](GlobalFederateId source, Time event, GlobalFederateId behind) {
+        ActionMessage req(CMD_TIME_REQUEST, source, subbroker);
+        req.actionTime = 1.0;
+        req.Te = event;
+        req.Tdemin = event;
+        req.setExtraData(behind.baseValue());
+        ftc.processTimeMessage(req);
+        ftc.updateTimeFactors();
+    };
+    request(fed1, 1.0, fed1);
+    request(fed2, 2.0, fed2);
+    request(gRootBrokerID, 1.0, subbroker);
+    EXPECT_EQ(minFed, fed1);
+    // the root waits for something else
+    request(gRootBrokerID, 1.5, GlobalFederateId(gGlobalFederateIdShift + 2));
+    EXPECT_EQ(minFed, GlobalFederateId(gRootBrokerID));
+}

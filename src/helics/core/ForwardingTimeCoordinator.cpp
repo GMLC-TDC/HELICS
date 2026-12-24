@@ -211,6 +211,12 @@ ActionMessage ForwardingTimeCoordinator::generateChildRequest(const TimeData& de
     auto msg = generateTimeRequest(dep, fed, responseCode);
     if (msg.action() == CMD_TIME_REQUEST) {
         msg.counter = childSequenceCounter;
+        // if the parent waits for this broker, the children wait for the one of them that is behind
+        const auto* minDep = dependencies.getDependencyInfo(dep.minFed);
+        if (minDep != nullptr && minDep->connection == ConnectionType::PARENT &&
+            minDep->minFed == mSourceId) {
+            msg.setExtraData(upstream.minFed.baseValue());
+        }
     }
     return msg;
 }
