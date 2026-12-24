@@ -190,7 +190,7 @@ TEST(timeCoord_tests, max_time_request_after_peer_grant)
     EXPECT_EQ(coordinator.getGrantedTime(), Time{120});
 }
 
-TEST(timeCoord_tests, wait_for_current_time_advertises_changed_self_bound)
+static void checkAdvertisesChangedSelfBound(bool waitForCurrentTime)
 {
     constexpr GlobalFederateId source(131073);
     constexpr GlobalFederateId broker(1);
@@ -212,7 +212,7 @@ TEST(timeCoord_tests, wait_for_current_time_advertises_changed_self_bound)
     coordinator.enteringExecMode(IterationRequest::NO_ITERATIONS);
     coordinator.processTimeMessage(ActionMessage(CMD_EXEC_REQUEST, broker, source));
     ASSERT_EQ(coordinator.checkExecEntry(), MessageProcessingResult::NEXT_STEP);
-    coordinator.setOptionFlag(HELICS_FLAG_WAIT_FOR_CURRENT_TIME_UPDATE, true);
+    coordinator.setOptionFlag(HELICS_FLAG_WAIT_FOR_CURRENT_TIME_UPDATE, waitForCurrentTime);
 
     ActionMessage previousGrant(CMD_FORCE_TIME_GRANT);
     previousGrant.actionTime = 1;
@@ -258,6 +258,16 @@ TEST(timeCoord_tests, wait_for_current_time_advertises_changed_self_bound)
     coordinator.processTimeMessage(refreshedSelfRequest);
     EXPECT_EQ(coordinator.checkTimeGrant(source), MessageProcessingResult::CONTINUE_PROCESSING);
     EXPECT_TRUE(requests.empty());
+}
+
+TEST(timeCoord_tests, advertises_changed_self_bound)
+{
+    checkAdvertisesChangedSelfBound(false);
+}
+
+TEST(timeCoord_tests, wait_for_current_time_advertises_changed_self_bound)
+{
+    checkAdvertisesChangedSelfBound(true);
 }
 
 class TimeCoordinatorTester1: public ::testing::Test, helics::TimeCoordinator {
