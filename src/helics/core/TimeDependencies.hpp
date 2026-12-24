@@ -80,6 +80,8 @@ class TimeData {
     std::int32_t responseSequenceCounter{0};  //!< the iteration count of the min federate
     /// the iteration of the dependency when the local iteration was granted
     std::int32_t grantedIteration{0};
+    /// the local sequence counter the dependency had seen when it was granted another iteration
+    std::int32_t grantResponse{0};
     TimeData() = default;
     TimeData(const TimeData&) = default;
     TimeData& operator=(const TimeData&) = default;
@@ -108,6 +110,8 @@ class DependencyInfo: public TimeData {
     bool nonGranting{false};  //!< indicator that the dependency is a non granting time coordinator
     bool triggered{false};  //!< indicator that the dependency has been triggered in some way
     bool updateRequested{false};  //!< indicator that an update request is in process
+    bool requestSkipped{false};  //!< indicator that it was ahead of the last request and skipped it
+    std::int32_t sentSequenceCounter{0};  //!< the sequence counter last sent to this dependency
     // Time forwardEvent{Time::maxVal()};  //!< a predicted event
     /** default constructor*/
     DependencyInfo() = default;
@@ -184,11 +188,13 @@ class TimeDependencies {
     /** check if the dependencies would allow a grant of the time
     @param iterating true if the object is iterating
     @param desiredGrantTime  the time to check for granting
+    @param sequenceCounter the counter of the current iterative request if there is new data for it
     @return true if the object is ready
     */
     bool checkIfReadyForTimeGrant(bool iterating,
                                   Time desiredGrantTime,
-                                  GrantDelayMode delayMode) const;
+                                  GrantDelayMode delayMode,
+                                  std::int32_t sequenceCounter = 0) const;
 
     /** reset the iterative exec requests to prepare for the next iteration*/
     void resetIteratingExecRequests();
@@ -231,7 +237,8 @@ TimeData generateMinTimeUpstream(const TimeDependencies& dependencies,
                                  bool restricted,
                                  GlobalFederateId self,
                                  GlobalFederateId ignore,
-                                 std::int32_t responseCode);
+                                 std::int32_t responseCode,
+                                 Time sentNext = Time::maxVal());
 
 TimeData generateMinTimeDownstream(const TimeDependencies& dependencies,
                                    bool restricted,

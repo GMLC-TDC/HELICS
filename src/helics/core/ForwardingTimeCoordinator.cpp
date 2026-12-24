@@ -16,6 +16,7 @@ SPDX-License-Identifier: BSD-3-Clause
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace helics {
@@ -46,8 +47,12 @@ static DependencyInfo generateDependencyInfoExcluding(const TimeDependencies& de
 
 bool ForwardingTimeCoordinator::updateTimeFactors()
 {
-    auto mTimeUpstream = generateMinTimeUpstream(
-        dependencies, restrictive_time_policy, mSourceId, NoIgnoredFederates, sequenceCounter);
+    auto mTimeUpstream = generateMinTimeUpstream(dependencies,
+                                                 restrictive_time_policy,
+                                                 mSourceId,
+                                                 NoIgnoredFederates,
+                                                 childSequenceCounter,
+                                                 downstream.next);
     auto mTimeDownstream = (noParent) ? mTimeUpstream :
                                         generateMinTimeDownstream(dependencies,
                                                                   restrictive_time_policy,
@@ -78,8 +83,11 @@ bool ForwardingTimeCoordinator::updateTimeFactors()
         }
     }
 
-    sequenceCounter = upstream.sequenceCounter + sequenceModifier;
-    normalizeSequenceCounter(sequenceCounter);
+    if (!executionMode) {
+        sequenceCounter = upstream.sequenceCounter;
+        normalizeSequenceCounter(sequenceCounter);
+        childSequenceCounter = sequenceCounter;
+    }
     if (updateUpStream || updateDownStream) {
         auto upd =
             generateTimeRequest(upstream, GlobalFederateId{}, upstream.responseSequenceCounter);
@@ -87,11 +95,11 @@ bool ForwardingTimeCoordinator::updateTimeFactors()
             transmitTimingMessagesUpstream(upd);
         }
     }
-    const DependencyInfo* interruptedRecipient = nullptr;
+    DependencyInfo* interruptedRecipient = nullptr;
     if (mSourceId == gRootBrokerID && executionMode && !dependencies.hasDelayedDependency() &&
         downstream.mTimeState == TimeState::time_requested && !downstream.interrupted &&
         downstream.minFed.isFederate()) {
-        const auto* dep = dependencies.getDependencyInfo(downstream.minFed);
+        auto* dep = dependencies.getDependencyInfo(downstream.minFed);
         // Preserve the interruption for its source only when every other dependency is past it.
         if (dep != nullptr && dep->connection == ConnectionType::CHILD && dep->dependent &&
             dep->mTimeState == TimeState::time_requested && dep->interrupted && !dep->nonGranting &&
@@ -107,47 +115,123 @@ bool ForwardingTimeCoordinator::updateTimeFactors()
     // Other dependencies can change this reply while the aggregate stays at the same time.
     if (updateDownStream || replyFed != interruptedReplyFed) {
         if (dependencies.hasDelayedDependency() && downstream.minFed.isValid()) {
-            auto upd = generateTimeRequest(downstream, GlobalFederateId{}, 0);
+            auto upd = generateChildRequest(downstream, GlobalFederateId{}, 0);
             if (upd.action() != CMD_IGNORE) {
                 transmitTimingMessagesDownstream(upd, downstream.minFed);
             }
-            auto dependency = generateDependencyInfoExcluding(dependencies,
-                                                              restrictive_time_policy,
-                                                              mSourceId,
-                                                              downstream.minFed);
-            auto upd_delayed = generateTimeRequest(dependency,
-                                                   downstream.minFed,
-                                                   dependency.responseSequenceCounter);
-            if (sendMessageFunction) {
-                sendMessageFunction(upd_delayed);
-            }
+            sendDelayedRequest(downstream.minFed);
         } else {
-            auto upd = generateTimeRequest(downstream, GlobalFederateId{}, 0);
+            auto upd = generateChildRequest(downstream, GlobalFederateId{}, 0);
             if (upd.action() != CMD_IGNORE) {
                 transmitTimingMessagesDownstream(upd, replyFed);
                 if (interruptedRecipient != nullptr && sendMessageFunction) {
                     upd.dest_id = replyFed;
                     upd.setExtraDestData(interruptedRecipient->sequenceCounter);
                     setActionFlag(upd, interrupted_flag);
+                    interruptedRecipient->sentSequenceCounter = upd.counter;
                     sendMessageFunction(upd);
                 }
             }
         }
     } else if (dependencies.hasDelayedDependency() && mTimeDownstream.minFed.isValid() &&
                executionMode) {
-        auto dependency = generateDependencyInfoExcluding(dependencies,
-                                                          restrictive_time_policy,
-                                                          mSourceId,
-                                                          mTimeDownstream.minFed);
-        auto upd_delayed = generateTimeRequest(dependency,
-                                               mTimeDownstream.minFed,
-                                               dependency.responseSequenceCounter);
-        if (sendMessageFunction) {
-            sendMessageFunction(upd_delayed);
-        }
+        sendDelayedRequest(mTimeDownstream.minFed);
     }
     interruptedReplyFed = replyFed;
+    if (executionMode && downstream.mTimeState > TimeState::time_granted &&
+        downstream.mTimeState < TimeState::error) {
+        sendMissingRequests();
+    }
     return (updateUpStream || updateDownStream);
+}
+
+bool ForwardingTimeCoordinator::needsCounter(const DependencyInfo& dep, Time childMinDe) const
+{
+    // A dependency that echoes an older counter does not count at its minDe but at an earlier time.
+    // It needs the current counter where that lowers a result, unless it still has one to answer.
+    const bool parent = dep.connection == ConnectionType::PARENT;
+    if (dep.responseSequenceCounter == (parent ? sequenceCounter : childSequenceCounter) ||
+        (dep.sentSequenceCounter != 0 && dep.sentSequenceCounter != dep.responseSequenceCounter)) {
+        return false;
+    }
+    if (parent) {
+        return dep.interrupted || dep.next < dep.minDe;
+    }
+    // A child lowers our result if its next time is before every child's minDe. A core or broker
+    // that is ahead does too, because it counts at the time we sent last. The children judge our
+    // echo the same way, so our next time before our minDe lowers theirs.
+    return dep.interrupted || dep.next < childMinDe ||
+        (dep.fedID.isBroker() && dep.next > downstream.next) || downstream.interrupted ||
+        downstream.next < std::min(downstream.minDe, downstream.Te);
+}
+
+void ForwardingTimeCoordinator::sendMissingRequests()
+{
+    Time childMinDe = Time::maxVal();
+    for (const auto& dep : dependencies) {
+        if (dep.dependency && dep.connection != ConnectionType::PARENT) {
+            childMinDe = std::min(childMinDe, dep.minDe);
+        }
+    }
+    for (auto& dep : dependencies) {
+        if (!dep.dependency || !dep.dependent || dep.connection == ConnectionType::SELF ||
+            dep.mTimeState <= TimeState::time_granted || dep.mTimeState == TimeState::error) {
+            continue;
+        }
+        // a child that skipped a request because it was ahead can go back
+        const bool needsRequest = dep.requestSkipped && dep.next <= downstream.next;
+        if (!needsRequest && !needsCounter(dep, childMinDe)) {
+            continue;
+        }
+        const bool parent = dep.connection == ConnectionType::PARENT;
+        if (!parent && dependencies.hasDelayedDependency() && dep.fedID == downstream.minFed) {
+            sendDelayedRequest(dep.fedID);
+            continue;
+        }
+        auto msg = parent ?
+            generateTimeRequest(upstream, dep.fedID, upstream.responseSequenceCounter) :
+            generateChildRequest(downstream, dep.fedID, 0);
+        if (msg.action() != CMD_TIME_REQUEST) {
+            continue;
+        }
+        if (dep.fedID == interruptedReplyFed) {
+            setActionFlag(msg, interrupted_flag);
+        }
+        msg.setExtraDestData(dep.sequenceCounter);
+        dep.sentSequenceCounter = msg.counter;
+        dep.requestSkipped = false;
+        sendMessageFunction(msg);
+    }
+}
+
+ActionMessage ForwardingTimeCoordinator::generateChildRequest(const TimeData& dep,
+                                                              GlobalFederateId fed,
+                                                              std::int32_t responseCode) const
+{
+    auto msg = generateTimeRequest(dep, fed, responseCode);
+    if (msg.action() == CMD_TIME_REQUEST) {
+        msg.counter = childSequenceCounter;
+        // if the parent waits for this broker, the children wait for the one of them that is behind
+        const auto* minDep = dependencies.getDependencyInfo(dep.minFed);
+        if (minDep != nullptr && minDep->connection == ConnectionType::PARENT &&
+            minDep->minFed == mSourceId) {
+            msg.setExtraData(upstream.minFed.baseValue());
+        }
+    }
+    return msg;
+}
+
+void ForwardingTimeCoordinator::sendDelayedRequest(GlobalFederateId minFed)
+{
+    auto dependency =
+        generateDependencyInfoExcluding(dependencies, restrictive_time_policy, mSourceId, minFed);
+    auto upd = generateChildRequest(dependency, minFed, dependency.responseSequenceCounter);
+    auto* dep = dependencies.getDependencyInfo(minFed);
+    if (dep != nullptr) {
+        dep->sentSequenceCounter = upd.counter;
+        dep->requestSkipped = false;
+    }
+    sendMessageFunction(upd);
 }
 
 void ForwardingTimeCoordinator::generateDebuggingTimeInfo(nlohmann::json& base) const
@@ -173,14 +257,20 @@ std::string ForwardingTimeCoordinator::printTimeStatus() const
 
 TimeProcessingResult ForwardingTimeCoordinator::processTimeMessage(const ActionMessage& cmd)
 {
+    const auto* dep = dependencies.getDependencyInfo(cmd.source_id);
+    const bool parent = dep != nullptr && dep->connection == ConnectionType::PARENT;
+    const auto previousCounter = (dep != nullptr) ? dep->sequenceCounter : 0;
     auto res = BaseTimeCoordinator::processTimeMessage(cmd);
-    if (res == TimeProcessingResult::PROCESSED_NEW_REQUEST) {
-        sequenceModifier += mSequenceIncrement;
-        if (sequenceModifier > 16000) {
-            sequenceModifier = mSequenceIncrement;
+    if (executionMode && dep != nullptr &&
+        (res == TimeProcessingResult::PROCESSED_NEW_REQUEST || isDisconnectCommand(cmd) ||
+         (cmd.action() == CMD_TIME_REQUEST && !std::cmp_equal(cmd.counter, previousCounter)))) {
+        // The source or a federate below it was granted and may have sent messages. An answer to an
+        // older counter does not account for them. The counter for the parent does not change with
+        // the parent's own, or the two would keep changing each other.
+        incrementSequenceCounter(childSequenceCounter);
+        if (!parent) {
+            incrementSequenceCounter(sequenceCounter);
         }
-        sequenceCounter = upstream.sequenceCounter + sequenceModifier;
-        normalizeSequenceCounter(sequenceCounter);
     }
     if (executionMode && res != TimeProcessingResult::NOT_PROCESSED &&
         (cmd.action() == CMD_REQUEST_CURRENT_TIME || cmd.action() == CMD_EXEC_REQUEST)) {
@@ -190,10 +280,9 @@ TimeProcessingResult ForwardingTimeCoordinator::processTimeMessage(const ActionM
     return res;
 }
 
-void ForwardingTimeCoordinator::sendCurrentTime(GlobalFederateId fedID,
-                                                std::int32_t responseCode) const
+void ForwardingTimeCoordinator::sendCurrentTime(GlobalFederateId fedID, std::int32_t responseCode)
 {
-    const auto* dep = dependencies.getDependencyInfo(fedID);
+    auto* dep = dependencies.getDependencyInfo(fedID);
     if (dep == nullptr || !dep->dependent) {
         return;
     }
@@ -201,8 +290,11 @@ void ForwardingTimeCoordinator::sendCurrentTime(GlobalFederateId fedID,
     if (current.mTimeState < TimeState::time_granted) {
         return;
     }
-    auto resp = generateTimeRequest(current, fedID, responseCode);
+    auto resp = (dep->connection == ConnectionType::PARENT) ?
+        generateTimeRequest(current, fedID, responseCode) :
+        generateChildRequest(current, fedID, responseCode);
     if (resp.action() != CMD_IGNORE) {
+        dep->sentSequenceCounter = resp.counter;
         sendMessageFunction(resp);
     }
 }
@@ -246,13 +338,13 @@ MessageProcessingResult ForwardingTimeCoordinator::checkExecEntry(GlobalFederate
     return ret;
 }
 
-void ForwardingTimeCoordinator::transmitTimingMessagesUpstream(ActionMessage& msg) const
+void ForwardingTimeCoordinator::transmitTimingMessagesUpstream(ActionMessage& msg)
 {
     if (!sendMessageFunction) {
         return;
     }
 
-    for (const auto& dep : dependencies) {
+    for (auto& dep : dependencies) {
         if (dep.connection == ConnectionType::CHILD) {
             continue;
         }
@@ -263,18 +355,19 @@ void ForwardingTimeCoordinator::transmitTimingMessagesUpstream(ActionMessage& ms
         if (msg.action() == CMD_EXEC_REQUEST || msg.action() == CMD_TIME_REQUEST) {
             msg.setExtraDestData(dep.sequenceCounter);
         }
+        dep.sentSequenceCounter = msg.counter;
         sendMessageFunction(msg);
     }
 }
 
 void ForwardingTimeCoordinator::transmitTimingMessagesDownstream(ActionMessage& msg,
-                                                                 GlobalFederateId skipFed) const
+                                                                 GlobalFederateId skipFed)
 {
     if (!sendMessageFunction) {
         return;
     }
     if ((msg.action() == CMD_TIME_REQUEST || msg.action() == CMD_TIME_GRANT)) {
-        for (const auto& dep : dependencies) {
+        for (auto& dep : dependencies) {
             if (dep.connection != ConnectionType::CHILD) {
                 continue;
             }
@@ -284,14 +377,18 @@ void ForwardingTimeCoordinator::transmitTimingMessagesDownstream(ActionMessage& 
             if (dep.fedID == skipFed) {
                 continue;
             }
-            if (dep.dependency) {
-                if (dep.next > msg.actionTime && dep.next < cTerminationTime) {
-                    continue;
-                }
+            // A federate that is ahead can skip a request. A core or broker cannot: its children
+            // may wait for it.
+            if (dep.dependency && dep.next > msg.actionTime && dep.next < cTerminationTime &&
+                (msg.action() == CMD_TIME_GRANT || dep.fedID.isFederate())) {
+                dep.requestSkipped = dep.requestSkipped || msg.action() == CMD_TIME_REQUEST;
+                continue;
             }
             if (msg.action() == CMD_TIME_REQUEST) {
                 msg.setExtraDestData(dep.sequenceCounter);
             }
+            dep.requestSkipped = false;
+            dep.sentSequenceCounter = msg.counter;
             msg.dest_id = dep.fedID;
             sendMessageFunction(msg);
         }

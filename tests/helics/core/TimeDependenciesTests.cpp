@@ -95,3 +95,21 @@ TEST(timeDep_tests, equal_time_iteration_state_precedence)
     EXPECT_EQ(generateState(TimeState::time_requested, TimeState::time_granted),
               TimeState::time_granted);
 }
+
+TEST(timeDep_tests, maximum_time_request_state)
+{
+    // the result must be a request that can be sent on, not an error
+    DependencyInfo dep(GlobalFederateId{2});
+    dep.connection = ConnectionType::CHILD;
+    dep.dependency = true;
+    dep.next = Time::maxVal();
+    dep.Te = Time::maxVal();
+    dep.minDe = Time::maxVal();
+    dep.mTimeState = TimeState::time_requested;
+    TimeDependencies timeDependencies;
+    timeDependencies.setDependencyVector({dep});
+    const auto minTime = generateMinTimeUpstream(
+        timeDependencies, false, GlobalFederateId{1}, GlobalFederateId{}, 0);
+    EXPECT_EQ(minTime.next, Time::maxVal());
+    EXPECT_EQ(minTime.mTimeState, TimeState::time_requested);
+}

@@ -760,7 +760,10 @@ MessageProcessingResult TimeCoordinator::checkTimeGrant(GlobalFederateId trigger
                     break;
                 }
                 if (dependencies.checkIfReadyForTimeGrant(
-                        true, time_exec, getDelayMode(info.wait_for_current_time_updates, false))) {
+                        true,
+                        time_exec,
+                        getDelayMode(info.wait_for_current_time_updates, false),
+                        hasIterationData ? sequenceCounter : 0)) {
                     if (hasIterationData) {
                         ret = MessageProcessingResult::ITERATING;
                         break;
@@ -794,11 +797,11 @@ MessageProcessingResult TimeCoordinator::checkTimeGrant(GlobalFederateId trigger
     switch (ret) {
         case MessageProcessingResult::CONTINUE_PROCESSING:
             if (triggerFed.isValid() || sendAll) {
-                if (sendAll || (triggerFed == mSourceId && info.wait_for_current_time_updates)) {
+                if (sendAll || triggerFed == mSourceId) {
                     // A self request can change the bound sent to other federates. Recompute it
                     // without replying to the self request when the bound is unchanged.
                     sendTimeRequest(GlobalFederateId{});
-                } else if (triggerFed != mSourceId) {
+                } else {
                     sendTimeRequest(triggerFed);
                 }
             }
@@ -954,6 +957,8 @@ void TimeCoordinator::sendTimeRequest(GlobalFederateId triggerFed) const
 
 void TimeCoordinator::updateTimeGrant()
 {
+    const bool repeated = iterating != IterationRequest::NO_ITERATIONS &&
+        (iterating == IterationRequest::FORCE_ITERATION || time_exec == time_granted);
     if (iterating != IterationRequest::FORCE_ITERATION) {
         time_granted = time_exec;
         time_grantBase = time_granted;
@@ -965,6 +970,9 @@ void TimeCoordinator::updateTimeGrant()
     treq.counter = sequenceCounter;
     if (std::cmp_not_equal(treq.counter, sequenceCounter)) {
         sequenceCounter = 0;
+    }
+    if (repeated) {
+        setActionFlag(treq, iteration_requested_flag);
     }
     if (iterating != IterationRequest::NO_ITERATIONS) {
         dependencies.resetIteratingTimeRequests(time_exec);
@@ -1047,7 +1055,8 @@ bool TimeCoordinator::transmitTimingMessages(ActionMessage& msg, GlobalFederateI
                 continue;
             }
             msg.dest_id = dep.fedID;
-            if (msg.action() == CMD_EXEC_REQUEST || msg.action() == CMD_TIME_REQUEST) {
+            if (msg.action() == CMD_EXEC_REQUEST || msg.action() == CMD_TIME_REQUEST ||
+                msg.action() == CMD_TIME_GRANT) {
                 msg.setExtraDestData(dep.sequenceCounter);
             }
             sendMessageFunction(msg);
