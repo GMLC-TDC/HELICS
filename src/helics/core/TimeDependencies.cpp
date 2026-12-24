@@ -833,8 +833,10 @@ static void generateMinTimeImplementation(TimeData& mTime,
             if (!iterativeRequest(mTime.mTimeState) || dep.mTimeState < mTime.mTimeState) {
                 mTime.mTimeState = dep.mTimeState;
             }
-        } else if (dep.mTimeState == TimeState::time_granted &&
-                   !iterativeRequest(mTime.mTimeState)) {
+        } else if (!iterativeRequest(mTime.mTimeState) &&
+                   (dep.mTimeState == TimeState::time_granted ||
+                    mTime.mTimeState == TimeState::error)) {
+            // the state is still error if this is the first dependency at the maximum time
             mTime.mTimeState = dep.mTimeState;
         }
         if (dep.mTimeState == TimeState::time_granted || !dep.interrupted) {
